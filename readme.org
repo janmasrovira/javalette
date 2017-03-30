@@ -7,5 +7,7 @@
 ** Install
     Compile from source:
   #+BEGIN_EXAMPLE
+  git clone git@gitlab.com:janmasrovira/javalette.git
+  cd javalette
   makepp
   #+END_EXAMPLE
