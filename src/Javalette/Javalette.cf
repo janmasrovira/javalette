@@ -24,7 +24,7 @@ BStmt.     Stmt ::= Blk ;
 
 Decl.      Stmt ::= Type [Item] ";" ;
 
-NoInit.    Item ::= Ident ; 
+NoInit.    Item ::= Ident ;
 
 Init.      Item ::= Ident "=" Expr ;
 
@@ -52,7 +52,7 @@ SExp.      Stmt ::= Expr  ";" ;
 
 Int.       Type ::= "int" ;
 
-Doub.      Type ::= "double" ;
+Double.      Type ::= "double" ;
 
 Bool.      Type ::= "boolean" ;
 
@@ -127,4 +127,3 @@ comment    "#" ;
 comment    "//" ;
 
 comment    "/*" "*/" ;
-
