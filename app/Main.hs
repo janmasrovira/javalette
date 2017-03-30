@@ -1,4 +1,3 @@
-module Main where
+module Main (main) where
 
-main :: IO ()
-main = return ()
+import Javalette.Main
