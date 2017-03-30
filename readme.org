@@ -1,1 +1,11 @@
 * javalette
+  A compiler for a simple imperative language.
+** Dependencies
+   1. [[https://docs.haskellstack.org/en/stable/README/][stack]]
+   2. [[http://bnfc.digitalgrammars.com/][BNFC]]
+   3. [[http://makepp.sourceforge.net/][makepp]]
+** Install
+    Compile from source:
+  #+BEGIN_EXAMPLE
+  makepp
+  #+END_EXAMPLE
