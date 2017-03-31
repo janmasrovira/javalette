@@ -1,5 +1,3 @@
-# run with makepp
-
 resolver=lts-8.0
 package-flags=--package temporary --package process --package filepath --package directory
 rootDir=..
