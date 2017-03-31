@@ -17,6 +17,9 @@ data Error =
  | VarNotDef Ident
  | MainNotDef
  | WrongType Type Expr Type -- expected expr found
+ | VoidRet
+ | WrongArgs Ident [[Type]] [Type]
+ deriving (Show)
 
 type VarTable = Map Ident (Level, Type)
 type VarLookup = Ident -> Maybe Type
@@ -47,14 +50,15 @@ errMainNotDef = throwError MainNotDef
 errVarNotDef :: MonadError Error m => Ident -> m a
 errVarNotDef = throwError . VarNotDef
 
--- errBadArgs :: Ident -> [[Type]] -> [Type] -> Err a
--- errBadArgs (Ident fun) expected given = Bad $ unlines [
---   "Incorrect argument types for function " ++ fun
---   , "Expected: " ++ show expected
---   , "Given: " ++ show given]
+errBadArgs :: MonadError Error m => Ident -> [[Type]] -> [Type] -> m a
+errBadArgs fun expected given =
+  throwError (WrongArgs fun expected given)
 
 errWrongType :: MonadError Error m => Type -> Expr -> Type -> m a
 errWrongType expected e found = throwError (WrongType expected e found)
+
+errVoidRet :: MonadError Error m => m a
+errVoidRet = throwError VoidRet
 
 argType :: Arg -> Type
 argType (Argument t _) = t
@@ -96,10 +100,14 @@ checkMain ft = case Map.lookup mainFun ft of
 checkDef :: forall m. MonadError Error m => FunTable -> TopDef -> m ()
 checkDef ft (FnDef ret _ args (Block s)) = do
   targs <- foldM addArg Map.empty args
-  void $ foldM (checkStmt ret ft) targs s
+  void $ checkStmts ret ft targs s
     where
       addArg :: VarTable -> Arg -> m VarTable
       addArg vt (Argument t var) = addVar 0 vt var t
+
+checkStmts :: MonadError Error m =>
+              Type -> FunTable -> VarTable -> [Stmt] -> m VarTable
+checkStmts ret ft = foldM (checkStmt ret ft)
 
 checkStmt :: forall m. MonadError Error m => Type -> FunTable -> VarTable -> Stmt -> m VarTable
 checkStmt ret ft = go 0
@@ -107,94 +115,115 @@ checkStmt ret ft = go 0
     go :: Level -> VarTable -> Stmt -> m VarTable
     go lvl vt s =
       case s of
+        Empty -> return vt
         SExp e -> tcExp e >> return vt
-        -- SDecls t vars -> foldM (\vtac var -> addVar lvl vtac var t) vt vars
-        -- SInit t var e -> do
-        --   te <- tcExp e
-        --   if te == t then addVar lvl vt var t else errWrongType t e te
-        -- SReturn e -> do
-        --   r <- tcExp e
-        --   if r == ret then return vt else errWrongType ret e r
-        -- SWhile s1 b -> do
-        --   c <- tcExp s1
-        --   if c == Type_bool
-        --     then go (lvl + 1) vt b >> return vt
-        --     else errWrongType Type_bool s1 c
-        -- SBlock b -> foldM_ (go (lvl + 1)) vt b >> return vt
-        -- SIfElse e s1 s2 -> do
-        --   c <- tcExp e
-        --   if c == Type_bool
-        --     then go lvl vt s1 >> go lvl vt s2 >> return vt
-        --     else errWrongType Type_bool e c
-        _      -> undefined
+        BStmt (Block b) -> foldM_ (go (lvl + 1)) vt b >> return vt
+        Decl ty itms -> foldM checkItem vt itms
+          where checkItem vtac itm =
+                  case itm of
+                    NoInit var -> addVar lvl vtac var ty
+                    Init var e -> do
+                      checkExpr (varLookup vtac) ft e ty
+                      addVar lvl vtac var ty
+        Ass var e -> do
+          let vl = varLookup vt
+          ty <- lookupVarType vl var
+          checkExpr vl ft e ty
+          return vt
+        VRet
+          | ret == Void -> return vt
+          | otherwise -> errVoidRet
+        Ret e -> do
+          checkExpr (varLookup vt) ft e ret
+          return vt
+        Cond c s -> do
+          checkCond c
+          go lvl vt s
+        CondElse c s1 s2 -> do
+          checkCond c
+          go (lvl + 1) vt s1
+          go (lvl + 1) vt s2
+        While c b -> do
+          checkCond c
+          go (lvl + 1) vt b
+        Incr var -> do
+          typ <- lookupVarType (varLookup vt) var
+          go lvl vt (desugarIncr typ var)
+        Decr var -> do
+          typ <- lookupVarType (varLookup vt) var
+          go lvl vt (desugarDecr typ var)
       where
+        checkCond e = checkExpr (varLookup vt) ft e Bool
         tcExp = inferExpr (varLookup vt) ft
+        oneOfType typ =
+          case typ of
+            Double -> ELitDouble 1
+            Int -> ELitInt 1
+            _ -> error $ show typ ++ " is not a numeric type"
+        desugarIncr ty var = Ass var (EAdd (EVar var) Plus (oneOfType ty))
+        desugarDecr ty var = Ass var (EAdd (EVar var) Minus (oneOfType ty))
 
 checkExpr :: MonadError Error m => VarLookup -> FunTable -> Expr -> Type -> m ()
 checkExpr vl ft e expected = do
   t <- inferExpr vl ft e
   unless (t == expected) (errWrongType expected e t)
 
-inferExpr :: MonadError Error m => VarLookup -> FunTable -> Expr -> m Type
+lookupVarType :: MonadError Error m => VarLookup -> Ident -> m Type
+lookupVarType vl var = maybe (errVarNotDef var) return (vl var)
+
+inferExpr :: forall m. MonadError Error m => VarLookup -> FunTable -> Expr -> m Type
 inferExpr vl ft e' = case e' of
   ELitTrue     -> return Bool
   ELitFalse    -> return Bool
   ELitInt _    -> return Int
   ELitDouble _ -> return Double
---   (EId var) -> withVarType var return
---   (EApp f e2) -> case M.lookup f ft of
---     Just (fargs, ret) -> do
---       t2 <- mapM (inferExpr vl ft) e2
---       if t2 == fargs
---         then return ret
---         else errBadArgs f [fargs] t2
---     _ -> errFunNotDef f
---   (EPostIncr var) -> withVarType var (\t -> inferExpr vl ft (desugarIncr t var))
---   (EPostDecr var) -> withVarType var (\t -> inferExpr vl ft (desugarDecr t var))
---   (EPreIncr var) -> withVarType var (\t -> inferExpr vl ft (desugarIncr t var))
---   (EPreDecr var) -> withVarType var (\t -> inferExpr vl ft (desugarDecr t var))
---   (ETimes e1 e2) -> binNumOp (Ident "(*)") e1 e2
---   (EDiv e1 e2) -> binNumOp (Ident "(/)") e1 e2
---   (EPlus e1 e2) -> binNumOp (Ident "(+)") e1 e2
---   (EMinus e1 e2) -> binNumOp (Ident "(-)") e1 e2
---   (ELt e1 e2) -> comp (Ident "(<)") e1 e2
---   (EGt e1 e2) -> comp (Ident "(>)") e1 e2
---   (ELtEq e1 e2) -> comp (Ident "(<=)") e1 e2
---   (EGtEq e1 e2) -> comp (Ident "(>=)") e1 e2
---   (EEq e1 e2) -> comp (Ident "(==)") e1 e2
---   (ENEq e1 e2) -> comp (Ident "(!=)") e1 e2
---   (EAnd e1 e2) -> binBoolOp (Ident "(&&)") e1 e2
---   (EOr e1 e2) -> binBoolOp (Ident "(||)") e1 e2
---   (EAss var e) -> withVarType var $ \t -> inferExpr vl ft e >>=
---                         \te -> if te == t
---                         then return t else errWrongType t e te
-  _            -> undefined
---   where
---     withVarType :: Ident -> (Type -> Err a) -> Err a
---     withVarType var f = case vl var of
---       Just t -> f t
---       _ -> errVarNotDef var
---     oneOfType Double = EDouble 1
---     oneOfType _ = EInt 1
---     desugarIncr ty var = EAss var (EPlus (EId var) (oneOfType ty))
---     desugarDecr ty var = EAss var (EMinus (EId var) (oneOfType ty))
---     binBoolOp op e1 e2 = do
---       t1 <- inferExpr vl ft e1
---       t2 <- inferExpr vl ft e2
---       case (t1, t2) of
---         (Type_bool, Type_bool) -> return Type_bool
---         _ -> errBadArgs op [[Type_bool, Type_bool]] [t1, t2]
---     comp op e1 e2 = do
---       t1 <- inferExpr vl ft e1
---       t2 <- inferExpr vl ft e2
---       case (t1, t2) of
---         (Int, Int) -> return Type_bool
---         (Double, Double) -> return Type_bool
---         _ -> errBadArgs op [[Double, Double], [Int, Int]] [t1, t2]
---     binNumOp op e1 e2 = do
---       t1 <- inferExpr vl ft e1
---       t2 <- inferExpr vl ft e2
---       case (t1, t2) of
---         (Int, Int) -> return Int
---         (Double, Double) -> return Double
---         _ -> errBadArgs op [[Double, Double], [Int, Int]] [t1, t2]
+  EString _ -> return String
+  EVar var -> withVarType var return
+  EApp f e2 -> case Map.lookup f ft of
+    Just (fargs, ret) -> do
+      t2 <- mapM (inferExpr vl ft) e2
+      if t2 == fargs
+        then return ret
+        else errBadArgs f [fargs] t2
+    _ -> errFunNotDef f
+  EMul e1 op e2 -> binNumOp (Ident (show op)) e1 e2
+  EAdd e1 op e2 -> binNumOp (Ident (show op)) e1 e2
+  Neg e -> unNumOp (Ident "neg") e
+  Not e -> unBoolOp (Ident "not") e
+  ERel e1 rel e2 -> binRel (Ident (show rel)) e1 e2
+  (EAnd e1 e2) -> binBoolOp (Ident "(&&)") e1 e2
+  (EOr e1 e2) -> binBoolOp (Ident "(||)") e1 e2
+  where
+    withVarType :: Ident -> (Type -> m a) -> m a
+    withVarType var f = lookupVarType vl var >>= f
+    binBoolOp op e1 e2 = do
+      t1 <- inferExpr vl ft e1
+      t2 <- inferExpr vl ft e2
+      case (t1, t2) of
+        (Bool, Bool) -> return Bool
+        _            -> errBadArgs op [[Bool, Bool]] [t1, t2]
+    binRel op e1 e2 = do
+      t1 <- inferExpr vl ft e1
+      t2 <- inferExpr vl ft e2
+      case (t1, t2) of
+        (Int, Int) -> return Bool
+        (Double, Double) -> return Bool
+        _ -> errBadArgs op [[Double, Double], [Int, Int]] [t1, t2]
+    unBoolOp op e = do
+      t1 <- inferExpr vl ft e
+      case t1 of
+        Bool -> return Bool
+        _    -> errBadArgs op [[Bool]] [t1]
+    unNumOp op e = do
+      t1 <- inferExpr vl ft e
+      case t1 of
+        Int    -> return Int
+        Double -> return Double
+        _      -> errBadArgs op [[Double], [Int]] [t1]
+    binNumOp op e1 e2 = do
+      t1 <- inferExpr vl ft e1
+      t2 <- inferExpr vl ft e2
+      case (t1, t2) of
+        (Int, Int) -> return Int
+        (Double, Double) -> return Double
+        _ -> errBadArgs op [[Double, Double], [Int, Int]] [t1, t2]
