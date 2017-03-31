@@ -6,3 +6,7 @@
 /src/Javalette/Grammar/AbsJavalette.hs
 /src/Javalette/Grammar/ParJavalette.hs
 /src/Javalette/Grammar/PrintJavalette.hs
+*.bak
+*.hi
+*.o
+tmp
