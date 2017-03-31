@@ -1,4 +1,7 @@
-module Javalette.Parser where
+module Javalette.Parser (
+  parse
+  , module Javalette.Grammar.AbsJavalette
+  ) where
 
 import Javalette.Grammar.AbsJavalette
 import Javalette.Grammar.ErrM
