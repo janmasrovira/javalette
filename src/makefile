@@ -5,8 +5,9 @@ srcDir=$(rootDir)/src
 jvlDir=Javalette
 gramDir=$(jvlDir)/Grammar
 jlc=javalette
+hsFiles=$(shell find $(srcDir) -type f -name '*.hs')
 
-$(rootDir)/$(jlc): $(gramDir)/ParJavalette.hs $(gramDir)/LexJavalette.hs $(srcDir)/**/*.hs $(rootDir)/javalette.cabal $(rootDir)/app/Main.hs
+$(rootDir)/$(jlc): $(gramDir)/ParJavalette.hs $(gramDir)/LexJavalette.hs $(hsFiles) $(rootDir)/javalette.cabal
 	stack install --local-bin-path=$(rootdir)
 
 $(gramDir)/ParJavalette.y $(gramDir)/LexJavalette.x: $(jvlDir)/Javalette.cf
