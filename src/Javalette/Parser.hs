@@ -7,8 +7,9 @@ import Javalette.Grammar.AbsJavalette
 import Javalette.Grammar.ErrM
 import Javalette.Grammar.LexJavalette
 import Javalette.Grammar.ParJavalette
+import Control.Monad.Except
 
-parse :: String -> Either String Prog
+parse :: String -> Except String Prog
 parse str = case pProg (myLexer str) of
-  Bad e -> Left e
-  Ok r  -> Right r
+  Bad e -> throwError e
+  Ok r  -> return r
