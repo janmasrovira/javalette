@@ -58,8 +58,6 @@ Bool.      Type ::= "boolean" ;
 
 Void.      Type ::= "void" ;
 
-internal   Fun. Type ::= Type "(" [Type] ")" ;
-
 separator  Type "," ;
 
 -- Expressions ---------------------------------------------
@@ -68,7 +66,7 @@ EVar.      Expr6 ::= Ident ;
 
 ELitInt.   Expr6 ::= Integer ;
 
-ELitDoub.  Expr6 ::= Double;
+ELitDouble.  Expr6 ::= Double;
 
 ELitTrue.  Expr6 ::= "true" ;
 
