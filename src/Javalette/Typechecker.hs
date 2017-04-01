@@ -33,6 +33,7 @@ predefinedFunTable = Map.fromList [
   , (Ident "printDouble", ([Double], Void))
   , (Ident "readInt", ([], Int))
   , (Ident "readDouble", ([], Double))
+  , (Ident "printString", ([String], Void))
   ]
 
 errDupFunDef :: MonadError Error m => Ident -> m a
