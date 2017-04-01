@@ -8,7 +8,6 @@ import           Control.Monad.Except
 import           Data.Map                       (Map)
 import qualified Data.Map                       as Map
 import           Extra
-import           Javalette.Common
 import           Javalette.Grammar.AbsJavalette
 
 data Error =
@@ -116,7 +115,7 @@ checkDef ft (FnDef ret fun args (Block s)) = do
 checkStmts :: MonadError Error m => Type -> FunTable -> VarTable -> [Stmt] -> m VarTable
 checkStmts ret ft = foldM (checkStmt ret ft)
 
--- | Checks that each branch has a return. The *main* function is not checked.
+-- | Checks that each branch has a return.
 checkReachRet :: forall m. MonadError Error m => Ident -> [Stmt] -> m ()
 checkReachRet fun ss = unless (any reachRet ss) (errMissingRet fun)
   where
