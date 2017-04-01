@@ -11,3 +11,4 @@
 *.o
 tmp
 /src/Javalette/Grammar/LexJavalette.hs
+graderTestSuite

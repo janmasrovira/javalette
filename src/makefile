@@ -24,4 +24,3 @@ $(gramDir)/LexJavalette.hs: $(gramDir)/LexJavalette.x
 test: $(rootDir)/$(jlc)
 	echo "testing"
 	cd $(rootDir) && cd tester &&	stack exec runhaskell --resolver=$(resolver) $(package-flags) -- Grade.hs $(rootDir) -s $(jlc)
-	rm -rf $(rootDir)/graderTestSuite
