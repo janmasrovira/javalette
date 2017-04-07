@@ -1,26 +1,36 @@
-resolver=lts-8.0
 package-flags=--package temporary --package process --package filepath --package directory
-rootDir=..
+rootDir=.
+projRootDir=..
 srcDir=$(rootDir)/src
-jvlDir=Javalette
+jvlDir=$(srcDir)/Javalette
 gramDir=$(jvlDir)/Grammar
-jlc=javalette
+jlcName=javalette
+jlc=$(projRootDir)/$(jlcName)
 hsFiles=$(shell find $(srcDir) -type f -name '*.hs')
+resolver=lts-8.8 # used for target 'test'
 
-$(rootDir)/$(jlc): $(gramDir)/ParJavalette.hs $(gramDir)/LexJavalette.hs $(hsFiles) $(rootDir)/javalette.cabal
-	stack install --local-bin-path=$(rootdir)
+$(jlc): $(gramDir)/ParJavalette.hs $(gramDir)/LexJavalette.hs $(hsFiles) $(rootDir)/javalette.cabal
+	stack install --local-bin-path=$(projRootDir)
 
 $(gramDir)/ParJavalette.y $(gramDir)/LexJavalette.x: $(jvlDir)/Javalette.cf
 	bnfc --haskell --ghc $(jvlDir)/Javalette.cf -p Javalette.Grammar -o $(srcDir)
 	rm $(gramDir)/SkelJavalette.hs $(gramDir)/TestJavalette.hs $(gramDir)/DocJavalette.txt
 
 $(gramDir)/ParJavalette.hs: $(gramDir)/ParJavalette.y
-	happy -gca $(input)
+	happy -gca $<
 
 $(gramDir)/LexJavalette.hs: $(gramDir)/LexJavalette.x
-	alex -g $(input)
+	alex -g $<
 
 .PHONY: test
-test: $(rootDir)/$(jlc)
+test: $(jlc)
 	echo "testing"
-	cd $(rootDir) && cd tester &&	stack exec runhaskell --resolver=$(resolver) $(package-flags) -- Grade.hs $(rootDir) -s $(jlc)
+	cd $(projRootDir) && cd tester &&	stack exec runhaskell --resolver=$(resolver) $(package-flags) -- Grade.hs $(projRootDir) -s $(jlcName)
+
+.PHONY: clean
+clean:
+	rm -rf $(jlc) $(gramDir) $(projRootDir)/graderTestSuite
+
+.PHONY: pack
+pack: clean
+	echo "packing"
