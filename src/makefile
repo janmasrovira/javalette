@@ -4,6 +4,7 @@ projRootDir=..
 srcDir=$(rootDir)/src
 jvlDir=$(srcDir)/Javalette
 gramDir=$(jvlDir)/Grammar
+testerDir=$(projRootDir)/tester
 handinDir=$(projRootDir)/handin
 handinContents=src
 jlcName=javalette
@@ -27,7 +28,7 @@ $(gramDir)/LexJavalette.hs: $(gramDir)/LexJavalette.x
 .PHONY: test
 test: $(jlc)
 	echo "testing"
-	cd $(projRootDir)/tester &&	stack exec runhaskell --resolver=$(resolver) $(package-flags) -- Grade.hs $(projRootDir) -s $(jlcName)
+	cd $(testerDir) &&	stack exec runhaskell --resolver=$(resolver) $(package-flags) -- Grade.hs $(projRootDir) -s $(jlcName)
 
 .PHONY: clean
 clean:
@@ -38,5 +39,5 @@ clean:
 pack:
 	rm -rf $(handinDir) && mkdir -p $(handinDir)
 	cd $(projRootDir) && tar --exclude-from=.gitignore -czf handin/partX-Y.tar.gz $(handinContents)
-	cd $(projRootDir)/tester && stack exec runhaskell --resolver=$(resolver) $(package-flags) -- Grade.hs $(projRootDir)/handin -s $(jlcName)
+	cd $(testerDir) && stack exec runhaskell --resolver=$(resolver) $(package-flags) -- Grade.hs $(projRootDir)/handin -s $(jlcName)
 	cd $(handinDir) && rm -rf graderTestSuite $(jlcName) $(handinContents)
