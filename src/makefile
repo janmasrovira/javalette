@@ -5,6 +5,7 @@ srcDir=$(rootDir)/src
 jvlDir=$(srcDir)/Javalette
 gramDir=$(jvlDir)/Grammar
 handinDir=$(projRootDir)/handin
+handinContents=src
 jlcName=javalette
 jlc=$(projRootDir)/$(jlcName)
 hsFiles=$(shell find $(srcDir) -type f -name '*.hs')
@@ -36,6 +37,6 @@ clean:
 .PHONY: pack
 pack:
 	rm -rf $(handinDir) && mkdir -p $(handinDir)
-	cd $(projRootDir) && tar --exclude-from=.gitignore -czf handin/partX-Y.tar.gz doc src
+	cd $(projRootDir) && tar --exclude-from=.gitignore -czf handin/partX-Y.tar.gz $(handinContents)
 	cd $(projRootDir)/tester && stack exec runhaskell --resolver=$(resolver) $(package-flags) -- Grade.hs $(projRootDir)/handin -s $(jlcName)
-	cd $(handinDir) && rm -rf doc graderTestSuite $(jlcName) src
+	cd $(handinDir) && rm -rf graderTestSuite $(jlcName) $(handinContents)
