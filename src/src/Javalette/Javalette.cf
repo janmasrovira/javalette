@@ -58,9 +58,7 @@ Bool.      Type ::= "boolean" ;
 
 Void.      Type ::= "void" ;
 
-internal String.    Type ::= "string" ;
-
-separator  Type "," ;
+String.    Type ::= "string" ;
 
 -- Expressions ---------------------------------------------
 
