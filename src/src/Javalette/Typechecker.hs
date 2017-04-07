@@ -69,6 +69,7 @@ errMissingRet = throwError . MissingReturn
 argType :: Arg -> Type
 argType (Argument t _) = t
 
+-- | Scans the types of all definitions.
 buildFunTable :: MonadError Error m => Prog -> m FunTable
 buildFunTable (Program ds) = foldM addDef predefinedFunTable ds
   where
@@ -79,6 +80,7 @@ buildFunTable (Program ds) = foldM addDef predefinedFunTable ds
       where
         signature = (map argType args, ty)
 
+-- | Add a variable to the table.
 addVar :: MonadError Error m => Level -> VarTable -> Ident -> Type -> m VarTable
 addVar lvl vt var t = case Map.lookup var vt of
   Nothing -> insertVar
@@ -88,21 +90,25 @@ addVar lvl vt var t = case Map.lookup var vt of
   where
     insertVar = return $ Map.insert var (lvl, t) vt
 
+-- | Create a function lookup from a table.
 varLookup :: VarTable -> VarLookup
 varLookup vt var = snd <$> Map.lookup var vt
 
+-- | Checks that a program is type-correct.
 checkProgram :: MonadError Error m => Prog -> m ()
 checkProgram p@(Program ds) = do
   ft <- buildFunTable p
   checkMain ft
   mapM_ (checkDef ft) ds
 
+-- | Checks that the main function is defined.
 checkMain :: MonadError Error m => FunTable -> m ()
 checkMain ft = case Map.lookup mainFun ft of
   Just ([], Int) -> return ()
   _              -> errMainNotDef
   where mainFun = Ident "main"
 
+-- | Checks that a definition is type-correct.
 checkDef :: forall m. MonadError Error m => FunTable -> TopDef -> m ()
 checkDef ft (FnDef ret fun args (Block s)) = do
   targs <- foldM addArg Map.empty args
@@ -112,6 +118,7 @@ checkDef ft (FnDef ret fun args (Block s)) = do
       addArg :: VarTable -> Arg -> m VarTable
       addArg vt (Argument t var) = addVar 0 vt var t
 
+-- | Checks that a sequence of statements are type-correct.
 checkStmts :: MonadError Error m => Type -> FunTable -> VarTable -> [Stmt] -> m VarTable
 checkStmts ret ft = foldM (checkStmt ret ft)
 
@@ -136,7 +143,7 @@ checkReachRet fun ss = unless (any reachRet ss) (errMissingRet fun)
       ELitFalse -> Just False
       _         -> Nothing
 
-
+-- | Checks that a statement is type-correct.
 checkStmt :: forall m. MonadError Error m => Type -> FunTable -> VarTable -> Stmt -> m VarTable
 checkStmt ret ft = go 0
   where
@@ -191,14 +198,17 @@ checkStmt ret ft = go 0
         desugarIncr ty var = Ass var (EAdd (EVar var) Plus (oneOfType ty))
         desugarDecr ty var = Ass var (EAdd (EVar var) Minus (oneOfType ty))
 
+-- | Checks that an expression is type-correct and it has the given type.
 checkExpr :: MonadError Error m => VarLookup -> FunTable -> Expr -> Type -> m ()
 checkExpr vl ft e expected = do
   t <- inferExpr vl ft e
   unless (t == expected) (errWrongType expected e t)
 
+-- | Lookup the type of a variable.
 lookupVarType :: MonadError Error m => VarLookup -> Ident -> m Type
 lookupVarType vl var = maybe (errVarNotDef var) return (vl var)
 
+-- | Infer the type of an expression.
 inferExpr :: forall m. MonadError Error m => VarLookup -> FunTable -> Expr -> m Type
 inferExpr vl ft e' = case e' of
   ELitTrue     -> return Bool
@@ -258,6 +268,7 @@ inferExpr vl ft e' = case e' of
           | isOverloaded op -> return Double
         _ -> errBadArgs (Ident $ show op) [[Double, Double], [Int, Int]] [t1, t2]
 
+-- | Tells whether an operator is overloaded or not.
 isOverloaded :: Either AddOp MulOp -> Bool
 isOverloaded x = case x of
   Right Mod -> False
