@@ -70,8 +70,8 @@ argType :: Arg -> Type
 argType (Argument t _) = t
 
 -- | Scans the types of all definitions.
-buildFunTable :: MonadError Error m => Prog -> m FunTable
-buildFunTable (Program ds) = foldM addDef predefinedFunTable ds
+buildFunTable :: MonadError Error m => Program -> m FunTable
+buildFunTable (Prog ds) = foldM addDef predefinedFunTable ds
   where
     addDef t (FnDef ty name args _) =
       case insertLookup name signature t of
@@ -95,8 +95,8 @@ varLookup :: VarTable -> VarLookup
 varLookup vt var = snd <$> Map.lookup var vt
 
 -- | Checks that a program is type-correct.
-checkProgram :: MonadError Error m => Prog -> m ()
-checkProgram p@(Program ds) = do
+checkProgram :: MonadError Error m => Program -> m ()
+checkProgram p@(Prog ds) = do
   ft <- buildFunTable p
   checkMain ft
   mapM_ (checkDef ft) ds

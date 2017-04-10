@@ -1,8 +1,8 @@
 -- programs ------------------------------------------------
 
-entrypoints Prog ;
+entrypoints Program ;
 
-Program.   Prog ::= [TopDef] ;
+Prog.   Program ::= [TopDef] ;
 
 FnDef.	   TopDef ::= Type Ident "(" [Arg] ")" Blk ;
 
