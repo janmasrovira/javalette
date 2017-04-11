@@ -2,6 +2,7 @@ package-flags=--package temporary --package process --package filepath --package
 rootDir=.
 projRootDir=..
 srcDir=$(rootDir)/src
+libDir=$(projRootDir)/lib
 jvlDir=$(srcDir)/Javalette
 gramDir=$(jvlDir)/Grammar
 testerDir=$(projRootDir)/tester
@@ -11,6 +12,8 @@ jlcName=javalette
 jlc=$(projRootDir)/$(jlcName)
 hsFiles=$(shell find $(srcDir) -type f -name '*.hs')
 resolver=lts-8.8 # used for target 'test'
+
+all: $(jlc) $(libDir)/runtime.bc
 
 $(jlc): $(gramDir)/ParJavalette.hs $(gramDir)/LexJavalette.hs $(hsFiles) $(rootDir)/javalette.cabal
 	stack install --local-bin-path=$(projRootDir)
@@ -25,15 +28,20 @@ $(gramDir)/ParJavalette.hs: $(gramDir)/ParJavalette.y
 $(gramDir)/LexJavalette.hs: $(gramDir)/LexJavalette.x
 	alex -g $<
 
+$(libDir)/runtime.ll: $(libDir)/runtime.c
+	clang -S -emit-llvm $< -o $@
+
+$(libDir)/runtime.bc: $(libDir)/runtime.ll
+	llvm-as-3.8 $< -o $@
+
 .PHONY: test
-test: $(jlc)
+test: $(jlc) $(libDir)/runtime.bc
 	echo "testing"
 	cd $(testerDir) &&	stack exec runhaskell --resolver=$(resolver) $(package-flags) -- Grade.hs $(projRootDir) -s $(jlcName)
 
 .PHONY: clean
 clean:
-	stack clean
-	rm -rf $(jlc) $(gramDir) $(projRootDir)/graderTestSuite $(handinDir)
+	rm -rf $(jlc) $(gramDir) $(projRootDir)/graderTestSuite $(handinDir) $(libDir)/runtime.bc $(libDir)/runtime.ll
 
 .PHONY: pack
 pack:
