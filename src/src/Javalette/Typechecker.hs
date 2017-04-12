@@ -5,6 +5,7 @@ module Javalette.Typechecker where
 
 import           Control.Monad
 import           Control.Monad.Except
+import           Control.Monad.Reader
 import           Data.Map                       (Map)
 import qualified Data.Map                       as Map
 import           Extra
@@ -145,16 +146,17 @@ checkReachRet fun ss = unless (any reachRet ss) (errMissingRet fun)
 
 -- | Checks that a statement is type-correct.
 checkStmt :: forall m. MonadError Error m => Type -> FunTable -> VarTable -> Stmt -> m VarTable
-checkStmt ret ft = go 0
+checkStmt ret ft vartable stmt = runReaderT (go vartable stmt) 0
   where
-    go :: Level -> VarTable -> Stmt -> m VarTable
-    go lvl vt s =
+    go :: VarTable -> Stmt -> ReaderT Level m VarTable
+    go vt s =
       case s of
         Empty -> return vt
         SExp e -> tcExp e >> return vt
-        BStmt (Block b) -> foldM_ (go (lvl + 1)) vt b >> return vt
+        BStmt (Block b) -> foldM_ go1 vt b >> return vt
         Decl ty itms -> foldM checkItem vt itms
-          where checkItem vtac itm =
+          where checkItem vtac itm = do
+                  lvl <- ask
                   case itm of
                     NoInit var -> addVar lvl vtac var ty
                     Init var e -> do
@@ -173,20 +175,20 @@ checkStmt ret ft = go 0
           return vt
         Cond c b -> do
           checkCond c
-          go lvl vt b
+          go vt b
         CondElse c s1 s2 -> do
           checkCond c
-          go (lvl + 1) vt s1
-          go (lvl + 1) vt s2
+          go1 vt s1
+          go1 vt s2
         While c b -> do
           checkCond c
-          go (lvl + 1) vt b
+          go1 vt b
         Incr var -> do
           typ <- lookupVarType (varLookup vt) var
-          go lvl vt (desugarIncr typ var)
+          go vt (desugarIncr typ var)
         Decr var -> do
           typ <- lookupVarType (varLookup vt) var
-          go lvl vt (desugarDecr typ var)
+          go vt (desugarDecr typ var)
       where
         checkCond e = checkExpr (varLookup vt) ft e Bool
         tcExp = inferExpr (varLookup vt) ft
@@ -197,6 +199,7 @@ checkStmt ret ft = go 0
             _      -> error $ show typ ++ " is not a numeric type"
         desugarIncr ty var = Ass var (EAdd (EVar var) Plus (oneOfType ty))
         desugarDecr ty var = Ass var (EAdd (EVar var) Minus (oneOfType ty))
+        go1 vt' s' = local (+1) (go vt' s')
 
 -- | Checks that an expression is type-correct and it has the given type.
 checkExpr :: MonadError Error m => VarLookup -> FunTable -> Expr -> Type -> m ()
