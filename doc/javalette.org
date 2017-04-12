@@ -1,0 +1,40 @@
+* Front-end
+** Parser
+   I took the BNF grammar file from the course page and made a few adaptations.
+   All of them are very minor so I will not comment on them.
+
+   There is one shift-reduce conflict, which has to do with the optional /else/
+   for the /if then else/ statements.
+   #+BEGIN_SRC c
+   if (b)
+   if (a)
+   return 1;
+   else return 0;
+   #+END_SRC
+   This could be parsed in two different ways.
+
+   #+BEGIN_SRC c
+   if (b) {
+     if (a) {
+       return 1;
+     }
+   }
+   else {
+      return 0;
+   }
+   #+END_SRC
+
+   #+BEGIN_SRC c
+   if (b) {
+     if (a) {
+       return 1;
+     }
+     else {
+       return 0;
+     }
+   }
+   #+END_SRC
+
+
+* Code Generation
+* Extensions
