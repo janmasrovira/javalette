@@ -1,13 +1,13 @@
 package-flags=--package temporary --package process --package filepath --package directory
 rootDir=.
 projRootDir=..
-srcDir=$(rootDir)/src
+srcDir=$(rootDir)/javalettelib
 libDir=$(projRootDir)/lib
 jvlDir=$(srcDir)/Javalette
 gramDir=$(jvlDir)/Grammar
 testerDir=$(projRootDir)/tester
 handinDir=$(projRootDir)/handin
-handinContents=src
+handinContents=src doc
 jlcName=jlc
 jlc=$(projRootDir)/$(jlcName)
 hsFiles=$(shell find $(srcDir) -type f -name '*.hs')

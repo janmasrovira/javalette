@@ -15,7 +15,7 @@ extra-source-files:  src/Javalette/Javalette.cf
 cabal-version:       >=1.22
 
 library
-  hs-source-dirs:      src
+  hs-source-dirs:      javalettelib
   exposed-modules:     Extra
                        Javalette.Common
                        Javalette.CodeGenerator
