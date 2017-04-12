@@ -5,7 +5,7 @@ void printInt(int x) {
 }
 
 void printDouble(double d) {
-  printf("%f\n", d);
+  printf("%lf\n", d);
 }
 
 void printString(char* str) {
@@ -13,9 +13,13 @@ void printString(char* str) {
 }
 
 int readInt() {
-  return 12;
+  int r;
+  scanf("%d", &r);
+  return r;
 }
 
 double readDouble() {
-  return 1.123;
+  double r;
+  scanf("%lf", &r);
+  return r;
 }

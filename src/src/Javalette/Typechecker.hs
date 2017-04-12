@@ -128,7 +128,7 @@ checkReachRet fun ss = unless (any reachRet ss) (errMissingRet fun)
   where
     reachRet :: Stmt -> Bool
     reachRet s = case s of
-      Ret _            -> True
+      Return _            -> True
       BStmt (Block b) -> any reachRet b
       CondElse c a b -> case staticEvalBool c of
         Nothing    -> all reachRet [a, b]
@@ -165,10 +165,10 @@ checkStmt ret ft = go 0
           ty <- lookupVarType vl var
           checkExpr vl ft e ty
           return vt
-        VRet
+        VReturn
           | ret == Void -> return vt
           | otherwise -> errVoidRet
-        Ret e -> do
+        Return e -> do
           checkExpr (varLookup vt) ft e ret
           return vt
         Cond c b -> do

@@ -11,13 +11,15 @@ copyright:           Jan Mas Rovira
 category:            unspecified
 build-type:          Simple
 extra-source-files:  src/Javalette/Javalette.cf
-                     src/makefile
+                     makefile
 cabal-version:       >=1.22
 
 library
   hs-source-dirs:      src
   exposed-modules:     Extra
                        Javalette.Common
+                       Javalette.CodeGenerator
+                       Javalette.CodeGen
                        Javalette.Grammar.AbsJavalette
                        Javalette.Main
                        Javalette.Typechecker
