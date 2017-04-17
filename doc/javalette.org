@@ -1,40 +1,35 @@
+#+OPTIONS: H:4
+#+LATEX_HEADER: \usepackage[x11names]{xcolor}
+#+LATEX_HEADER: \hypersetup{colorlinks=true,urlcolor=SteelBlue3,linkcolor=Firebrick4}
+#+LATEX_HEADER: \usepackage[margin=3cm]{geometry}
+#+LATEX_HEADER: \usepackage[document]{ragged2e}
+
+#+TITLE: Javalette, part A
+#+SUBTITLE: Compiler Construction, Chalmers
+#+OPTIONS: email:t
+#+DATE: \today
+
+* Usage
+  #+BEGIN_SRC
+  jlc --help
+  #+END_SRC
 * Front-end
 ** Parser
    I took the BNF grammar file from the course page and made a few adaptations.
-   All of them are very minor so I will not comment on them.
+   All of them are very minor so I will not comment on them. See
+   =src/javalettelib/Javalette/Javalette.cf= for details.
 
-   There is one shift-reduce conflict, which has to do with the optional /else/
+   There is one shift-reduce conflict, because of the optional /else/
    for the /if then else/ statements.
+
+   Consider this fragment of code.
    #+BEGIN_SRC c
    if (b)
    if (a)
    return 1;
    else return 0;
    #+END_SRC
-   This could be parsed in two different ways.
-
-   #+BEGIN_SRC c
-   if (b) {
-     if (a) {
-       return 1;
-     }
-   }
-   else {
-      return 0;
-   }
-   #+END_SRC
-
-   #+BEGIN_SRC c
-   if (b) {
-     if (a) {
-       return 1;
-     }
-     else {
-       return 0;
-     }
-   }
-   #+END_SRC
-
-
-* Code Generation
-* Extensions
+   The /else/ branch could be paired with either of the /if/'s. By default, the
+   /else/ is paired with the second /if/ because =happy= resolves shift-reduce
+   conflicts by shifting. Since pairing the /else/ with the most recent /if/ is
+   the desired behavior, it is common to leave this conflict unresolved.

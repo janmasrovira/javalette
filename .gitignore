@@ -17,3 +17,5 @@ handin
 /lib/runtime.bc
 /lib/runtime.ll
 /jlc
+auto
+/doc/javalette.tex
