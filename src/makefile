@@ -3,17 +3,18 @@ rootDir=.
 projRootDir=..
 srcDir=$(rootDir)/javalettelib
 libDir=$(projRootDir)/lib
+docDir=$(projRootDir)/doc
 jvlDir=$(srcDir)/Javalette
 gramDir=$(jvlDir)/Grammar
 testerDir=$(projRootDir)/tester
 handinDir=$(projRootDir)/handin
-handinContents=src doc
+handinContents=src doc lib
 jlcName=jlc
 jlc=$(projRootDir)/$(jlcName)
 hsFiles=$(shell find $(srcDir) -type f -name '*.hs')
 resolver=lts-8.8 # used for target 'test'
 
-all: $(jlc) $(libDir)/runtime.bc
+all: $(jlc) $(libDir)/runtime.bc $(docDir)/javalette.pdf
 
 $(jlc): $(gramDir)/ParJavalette.hs $(gramDir)/LexJavalette.hs $(hsFiles) $(rootDir)/javalette.cabal
 	stack install --local-bin-path=$(projRootDir)
@@ -34,6 +35,9 @@ $(libDir)/runtime.ll: $(libDir)/runtime.c
 $(libDir)/runtime.bc: $(libDir)/runtime.ll
 	llvm-as-3.8 $< -o $@
 
+$(docDir)/javalette.pdf: $(docDir)/javalette.org
+	emacs $< --batch -f org-latex-export-to-pdf --kill
+
 .PHONY: test
 test: $(jlc) $(libDir)/runtime.bc
 	echo "testing"
@@ -46,6 +50,6 @@ clean:
 .PHONY: pack
 pack:
 	rm -rf $(handinDir) && mkdir -p $(handinDir)
-	cd $(projRootDir) && tar --exclude-from=.gitignore -czf handin/partX-Y.tar.gz $(handinContents)
+	cd $(projRootDir) && tar --exclude-from=.tarignore -czf handin/partX-Y.tar.gz $(handinContents)
 	cd $(testerDir) && stack exec runhaskell --resolver=$(resolver) $(package-flags) -- Grade.hs $(projRootDir)/handin -s $(jlcName)
 	cd $(handinDir) && rm -rf graderTestSuite $(jlcName) $(handinContents)
