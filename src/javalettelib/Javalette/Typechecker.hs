@@ -6,6 +6,7 @@ module Javalette.Typechecker where
 import           Control.Monad
 import           Control.Monad.Except
 import           Control.Monad.Reader
+import           Control.Monad.State
 import           Data.Map                       (Map)
 import qualified Data.Map                       as Map
 import           Extra
@@ -29,6 +30,10 @@ type VarLookup = Ident -> Maybe Type
 type TypeSignature = ([Type], Type)
 type FunTable = Map Ident TypeSignature
 type Level = Int
+data Env = Env {
+  _funtable :: FunTable
+  , _varlookup :: VarLookup
+  }
 
 predefinedFunTable :: FunTable
 predefinedFunTable = Map.fromList [
@@ -82,18 +87,22 @@ buildFunTable (Prog ds) = foldM addDef predefinedFunTable ds
         signature = (map argType args, ty)
 
 -- | Add a variable to the table.
-addVar :: MonadError Error m => Level -> VarTable -> Ident -> Type -> m VarTable
-addVar lvl vt var t = case Map.lookup var vt of
-  Nothing -> insertVar
-  Just (lvl', _)-> if lvl' == lvl
-    then errDupVarDef var
-    else insertVar
+addVar :: (MonadState VarTable m, MonadError Error m) => Level -> Ident -> Type -> m ()
+addVar lvl var t = do
+  vt <- get
+  case Map.lookup var vt of
+    Nothing -> insertVar vt
+    Just (lvl', _)-> if lvl' == lvl
+      then errDupVarDef var
+      else insertVar vt
   where
-    insertVar = return $ Map.insert var (lvl, t) vt
+    insertVar vt = put $ Map.insert var (lvl, t) vt
 
 -- | Create a function lookup from a table.
-varLookup :: VarTable -> VarLookup
-varLookup vt var = snd <$> Map.lookup var vt
+varLookup :: MonadState VarTable m => m VarLookup
+varLookup = do
+  vt <- get
+  return (\var -> snd <$> Map.lookup var vt)
 
 -- | Checks that a program is type-correct.
 checkProgram :: MonadError Error m => Program -> m ()
@@ -113,16 +122,15 @@ checkMain = do
 -- | Checks that a definition is type-correct.
 checkDef :: forall m. (MonadReader FunTable m, MonadError Error m) => TopDef -> m ()
 checkDef (FnDef ret fun args (Block s)) = do
-  targs <- foldM addArg Map.empty args
-  void $ checkStmts ret targs s
+  void $ runStateT (mapM_ addArg args >> checkStmts ret s) mempty
   unless (ret == Void) (checkReachRet fun s)
     where
-      addArg :: VarTable -> Arg -> m VarTable
-      addArg vt (Argument t var) = addVar 0 vt var t
+      addArg :: forall m. (MonadError Error m, MonadState VarTable m) => Arg -> m ()
+      addArg (Argument t var) = addVar 0 var t
 
 -- | Checks that a sequence of statements are type-correct.
-checkStmts :: (MonadReader FunTable m, MonadError Error m) => Type -> VarTable -> [Stmt] -> m VarTable
-checkStmts ret = foldM (checkStmt ret)
+checkStmts :: (MonadState VarTable m, MonadReader FunTable m, MonadError Error m) => Type -> [Stmt] -> m ()
+checkStmts ret = mapM_ (checkStmt ret)
 
 -- | Checks that each branch has a return.
 checkReachRet :: forall m. MonadError Error m => Ident -> [Stmt] -> m ()
@@ -146,52 +154,63 @@ checkReachRet fun ss = unless (any reachRet ss) (errMissingRet fun)
       _         -> Nothing
 
 -- | Checks that a statement is type-correct.
-checkStmt :: forall m. (MonadReader FunTable m, MonadError Error m) => Type -> VarTable -> Stmt -> m VarTable
-checkStmt ret vartable stmt = go 0 vartable stmt
+checkStmt :: forall m. (MonadState VarTable m, MonadReader FunTable m, MonadError Error m) => Type -> Stmt -> m ()
+checkStmt ret stmt = void $ go 0 stmt
   where
-    go :: Level -> VarTable -> Stmt -> m VarTable
-    go lvl vt s =
+    go :: Level -> Stmt -> m ()
+    go lvl s =
       case s of
-        Empty -> return vt
-        SExp e -> tcExp e >> return vt
-        BStmt (Block b) -> foldM_ go1 vt b >> return vt
-        Decl ty itms -> foldM checkItem vt itms
-          where checkItem vtac itm = do
+        Empty -> return ()
+        SExp e -> infExp e
+        BStmt (Block b) -> gos1 b
+        Decl ty itms -> mapM_ checkItem itms
+          where checkItem itm = do
                   case itm of
-                    NoInit var -> addVar lvl vtac var ty
+                    NoInit var -> addVar lvl var ty
                     Init var e -> do
-                      checkExpr (varLookup vtac) e ty
-                      addVar lvl vtac var ty
+                      vl <- varLookup
+                      chkExp e ty
+                      addVar lvl var ty
         Ass var e -> do
-          let vl = varLookup vt
+          vl <- varLookup
           ty <- lookupVarType vl var
-          checkExpr vl e ty
-          return vt
+          chkExp e ty
         VReturn
-          | ret == Void -> return vt
+          | ret == Void -> return ()
           | otherwise -> errVoidRet
-        Return e -> do
-          checkExpr (varLookup vt) e ret
-          return vt
+        Return e -> chkExp e ret
         Cond c b -> do
           checkCond c
-          go0 vt b
+          go1 b
         CondElse c s1 s2 -> do
           checkCond c
-          go1 vt s1
-          go1 vt s2
+          go1 s1
+          go1 s2
         While c b -> do
           checkCond c
-          go1 vt b
+          go1 b
         Incr var -> do
-          typ <- lookupVarType (varLookup vt) var
-          go0 vt (desugarIncr typ var)
+          vl <- varLookup
+          typ <- lookupVarType vl var
+          go0 (desugarIncr typ var)
         Decr var -> do
-          typ <- lookupVarType (varLookup vt) var
-          go0 vt (desugarDecr typ var)
+          vl <- varLookup
+          typ <- lookupVarType vl var
+          go0 (desugarDecr typ var)
       where
-        checkCond e = checkExpr (varLookup vt) e Bool
-        tcExp = inferExpr (varLookup vt)
+        getEnv = do
+          vl <- varLookup
+          ft <- ask
+          return (Env ft vl)
+        checkCond e = do
+          vl <- varLookup
+          chkExp e Bool
+        chkExp e ty = do
+          env <- getEnv
+          runReaderT (checkExpr e ty) env
+        infExp e = do
+          env <- getEnv
+          runReaderT (void $ inferExpr e) env
         oneOfType typ =
           case typ of
             Double -> ELitDouble 1
@@ -199,13 +218,14 @@ checkStmt ret vartable stmt = go 0 vartable stmt
             _      -> error $ show typ ++ " is not a numeric type"
         desugarIncr ty var = Ass var (EAdd (EVar var) Plus (oneOfType ty))
         desugarDecr ty var = Ass var (EAdd (EVar var) Minus (oneOfType ty))
-        go1 = go (lvl + 1)
+        go1 = localState . go (lvl + 1)
+        gos1 = localState . mapM_ (go (lvl + 1))
         go0 = go lvl
 
 -- | Checks that an expression is type-correct and it has the given type.
-checkExpr :: (MonadReader FunTable m, MonadError Error m) => VarLookup -> Expr -> Type -> m ()
-checkExpr vl e expected = do
-  t <- inferExpr vl e
+checkExpr :: (MonadReader Env m, MonadError Error m) => Expr -> Type -> m ()
+checkExpr e expected = do
+  t <- inferExpr e
   unless (t == expected) (errWrongType expected e t)
 
 -- | Lookup the type of a variable.
@@ -213,19 +233,21 @@ lookupVarType :: MonadError Error m => VarLookup -> Ident -> m Type
 lookupVarType vl var = maybe (errVarNotDef var) return (vl var)
 
 -- | Infer the type of an expression.
-inferExpr :: forall m. (MonadReader FunTable m, MonadError Error m) => VarLookup -> Expr -> m Type
-inferExpr vl e' = case e' of
+inferExpr :: forall m. (MonadReader Env m, MonadError Error m) => Expr -> m Type
+inferExpr e' = case e' of
   ELitTrue     -> return Bool
   ELitFalse    -> return Bool
   ELitInt _    -> return Int
   ELitDouble _ -> return Double
   EString _ -> return String
-  EVar var -> withVarType var return
+  EVar var -> do
+    vl <- asks _varlookup
+    lookupVarType vl var
   EApp f e2 -> do
-    ft <- ask
+    ft <- asks _funtable
     case Map.lookup f ft of
       Just (fargs, ret) -> do
-        t2 <- mapM (inferExpr vl) e2
+        t2 <- mapM inferExpr e2
         if t2 == fargs
           then return ret
           else errBadArgs f [fargs] t2
@@ -238,36 +260,34 @@ inferExpr vl e' = case e' of
   EAnd e1 e2 -> binBoolOp (Ident "(&&)") e1 e2
   EOr e1 e2 -> binBoolOp (Ident "(||)") e1 e2
   where
-    withVarType :: Ident -> (Type -> m a) -> m a
-    withVarType var f = lookupVarType vl var >>= f
     binBoolOp op e1 e2 = do
-      t1 <- inferExpr vl e1
-      t2 <- inferExpr vl e2
+      t1 <- inferExpr e1
+      t2 <- inferExpr e2
       case (t1, t2) of
         (Bool, Bool) -> return Bool
         _            -> errBadArgs op [[Bool, Bool]] [t1, t2]
     binRel op e1 e2 = do
-      t1 <- inferExpr vl e1
-      t2 <- inferExpr vl e2
+      t1 <- inferExpr e1
+      t2 <- inferExpr e2
       case (t1, t2) of
         (Int, Int) -> return Bool
         (Double, Double) -> return Bool
         (Bool, Bool) -> return Bool
         _ -> errBadArgs op [[Double, Double], [Int, Int], [Bool, Bool]] [t1, t2]
     unBoolOp op e = do
-      t1 <- inferExpr vl e
+      t1 <- inferExpr e
       case t1 of
         Bool -> return Bool
         _    -> errBadArgs op [[Bool]] [t1]
     unNumOp op e = do
-      t1 <- inferExpr vl e
+      t1 <- inferExpr e
       case t1 of
         Int    -> return Int
         Double -> return Double
         _      -> errBadArgs op [[Double], [Int]] [t1]
     binNumOp op e1 e2 = do
-      t1 <- inferExpr vl e1
-      t2 <- inferExpr vl e2
+      t1 <- inferExpr e1
+      t2 <- inferExpr e2
       case (t1, t2) of
         (Int, Int) -> return Int
         (Double, Double)
