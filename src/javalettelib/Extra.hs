@@ -1,9 +1,10 @@
 module Extra where
 
 import           Control.Monad.Except
+import           Control.Monad.State
+import           Data.List.Extra
 import           Data.Map             (Map)
 import qualified Data.Map             as Map
-import Control.Monad.State
 
 -- | Inserts a new element. Also returns the replaced element, if any.
 insertLookup :: Ord k => k -> a -> Map k a -> (Maybe a, Map k a)
@@ -24,3 +25,7 @@ localState ma = do
   r <- ma
   put s
   return r
+
+-- | Lookup for a stack of maps.
+lookupMaps :: Ord k => k -> [Map k v] -> Maybe v
+lookupMaps k = firstJust (Map.lookup k)

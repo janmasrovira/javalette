@@ -25,7 +25,7 @@ data Error =
  | MissingReturn Ident
  deriving (Show)
 
-type VarTable = Map Ident (Level, Type)
+type VarTable = [Map Ident Type]
 type VarLookup = Ident -> Maybe Type
 type TypeSignature = ([Type], Type)
 type FunTable = Map Ident TypeSignature
@@ -89,20 +89,19 @@ buildFunTable (Prog ds) = foldM addDef predefinedFunTable ds
 -- | Add a variable to the table.
 addVar :: (MonadState VarTable m, MonadError Error m) => Level -> Ident -> Type -> m ()
 addVar lvl var t = do
-  vt <- get
-  case Map.lookup var vt of
+  vt@(vt0:_) <- get
+  case Map.lookup var vt0 of
     Nothing -> insertVar vt
-    Just (lvl', _)-> if lvl' == lvl
-      then errDupVarDef var
-      else insertVar vt
+    Just _ -> errDupVarDef var
   where
-    insertVar vt = put $ Map.insert var (lvl, t) vt
+    insertVar (vt0:vt) = put $ Map.insert var t vt0 : vt
+    insertVar _ = error "empty VarTable stack"
 
 -- | Create a function lookup from a table.
 varLookup :: MonadState VarTable m => m VarLookup
 varLookup = do
   vt <- get
-  return (\var -> snd <$> Map.lookup var vt)
+  return (\var -> lookupMaps var vt)
 
 -- | Checks that a program is type-correct.
 checkProgram :: MonadError Error m => Program -> m ()
@@ -122,7 +121,7 @@ checkMain = do
 -- | Checks that a definition is type-correct.
 checkDef :: forall m. (MonadReader FunTable m, MonadError Error m) => TopDef -> m ()
 checkDef (FnDef ret fun args (Block s)) = do
-  void $ runStateT (mapM_ addArg args >> checkStmts ret s) mempty
+  void $ runStateT (mapM_ addArg args >> checkStmts ret s) [mempty]
   unless (ret == Void) (checkReachRet fun s)
     where
       addArg :: forall m. (MonadError Error m, MonadState VarTable m) => Arg -> m ()
@@ -218,9 +217,16 @@ checkStmt ret stmt = void $ go 0 stmt
             _      -> error $ show typ ++ " is not a numeric type"
         desugarIncr ty var = Ass var (EAdd (EVar var) Plus (oneOfType ty))
         desugarDecr ty var = Ass var (EAdd (EVar var) Minus (oneOfType ty))
-        go1 = localState . go (lvl + 1)
-        gos1 = localState . mapM_ (go (lvl + 1))
+        go1 = withNewLevel . go (lvl + 1)
+        gos1 = withNewLevel . mapM_ (go (lvl + 1))
         go0 = go lvl
+
+withNewLevel :: MonadState VarTable m => m a -> m a
+withNewLevel ma = pushLevel >> ma <* popLevel
+  where
+    pushLevel, popLevel :: MonadState VarTable m => m ()
+    pushLevel = modify (mempty:)
+    popLevel = modify tail
 
 -- | Checks that an expression is type-correct and it has the given type.
 checkExpr :: (MonadReader Env m, MonadError Error m) => Expr -> Type -> m ()
