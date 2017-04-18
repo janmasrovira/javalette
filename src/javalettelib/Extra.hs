@@ -2,6 +2,7 @@ module Extra where
 
 import           Control.Monad.Except
 import           Control.Monad.State
+import           Data.List
 import           Data.List.Extra
 import           Data.Map             (Map)
 import qualified Data.Map             as Map
@@ -29,3 +30,9 @@ localState ma = do
 -- | Lookup for a stack of maps.
 lookupMaps :: Ord k => k -> [Map k v] -> Maybe v
 lookupMaps k = firstJust (Map.lookup k)
+
+commaSep :: [String] -> String
+commaSep = intercalate ", "
+
+parens :: String -> String
+parens s = "(" ++ s ++ ")"
