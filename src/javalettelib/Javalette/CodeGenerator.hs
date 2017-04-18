@@ -1,0 +1,59 @@
+{-# LANGUAGE ViewPatterns #-}
+module Javalette.CodeGenerator (codeGen) where
+
+import           Control.Monad.State
+import           Data.Bifunctor
+import           LLVM.General.AST
+import           LLVM.General.AST.Global
+
+import           Javalette.CodeGen
+import           Javalette.Grammar.AbsJavalette hiding (Type)
+import qualified Javalette.Grammar.AbsJavalette as J
+
+data GenError = E
+
+codeGen :: Program -> Module
+codeGen = runLLVM (emptyModule "mymodule") . genProgram
+
+genProgram :: Program -> LLVM ()
+genProgram (Prog ds) = mapM_ genTopDef ds
+
+genExternals :: LLVM ()
+genExternals = sequence_ [
+  external VoidType "printInt" [(inttype, Name "x")]
+  , external inttype "readInt" []
+  ]
+
+mapType :: J.Type -> Type
+mapType t = case t of
+  Int    -> inttype
+  Double -> doubletype
+  Void   -> VoidType
+  Bool   -> booltype
+  _      -> error "mapType"
+
+genTopDef :: TopDef -> LLVM ()
+genTopDef (FnDef ty (Ident name) args body) = dd
+  where
+    dd = define (mapType ty) name dargs gfun
+    dargs = [second Name (argt a)  | a <- args ]
+    argt (Argument ty (Ident arg)) = (mapType ty, arg)
+    gfun = createBlocks $ execCodegen $ do
+      entry <- addBlock entryBlockName
+      setBlock entry
+      mapM addArg args
+      genFunBody body
+        where
+          addArg (argt -> (ty, argstr)) = do
+            var <- alloca ty
+            store var (local (Name argstr))
+            assign argstr var
+
+
+genFunBody :: Blk -> Codegen ()
+genFunBody (Block ss) = mapM_ genStmt ss
+
+genStmt :: Stmt -> Codegen ()
+genStmt s = case s of
+  Empty -> return ()
+  _ -> return ()
