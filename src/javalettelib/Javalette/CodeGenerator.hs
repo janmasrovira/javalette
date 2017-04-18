@@ -4,11 +4,13 @@ module Javalette.CodeGenerator (codeGen) where
 import           Control.Monad.State
 import           Data.Bifunctor
 import           LLVM.General.AST
+import qualified LLVM.General.AST.Constant      as C
 import           LLVM.General.AST.Global
 
 import           Javalette.CodeGen
 import           Javalette.Grammar.AbsJavalette hiding (Type)
 import qualified Javalette.Grammar.AbsJavalette as J
+
 
 data GenError = E
 
@@ -50,10 +52,15 @@ genTopDef (FnDef ty (Ident name) args body) = dd
             assign argstr var
 
 
+voidConst :: Operand
+voidConst = ConstantOperand $ C.Null VoidType
+
 genFunBody :: Blk -> Codegen ()
-genFunBody (Block ss) = mapM_ genStmt ss
+genFunBody (Block ss) = do
+  mapM_ genStmt ss
+  void $ ret voidConst
 
 genStmt :: Stmt -> Codegen ()
 genStmt s = case s of
   Empty -> return ()
-  _ -> return ()
+  _     -> return ()

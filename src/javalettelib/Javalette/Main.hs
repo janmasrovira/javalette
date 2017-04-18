@@ -8,7 +8,7 @@ import Javalette.Typechecker
 import LLVM.General.AST         (Module)
 import LLVM.General.PrettyPrint
 import Options.Applicative
-import System.Environment
+import Control.Monad.Extra
 import System.Exit
 import System.IO
 import System.Process
@@ -18,7 +18,7 @@ import Javalette.CodeGenerator
 data CLIOpts = Opts {
   _srcPath   :: FilePath
   , _outPath :: FilePath
-  , _exePath :: FilePath
+  , _exePath :: Maybe FilePath
   }
 
 optsInfo :: Parser CLIOpts
@@ -30,12 +30,12 @@ optsInfo = Opts
     <> value "a.ll"
     <> showDefault
     <> help "Output LLVM file")
-  <*> strOption (
+  <*> optional (strOption (
     short 'x'
     <> metavar "FILE"
-    <> value "a.x"
-    <> showDefault
-    <> help "Output executable file")
+    -- <> value "a.x"
+    -- <> showDefault
+    <> help "Output executable file"))
 
 parOpts :: ParserInfo CLIOpts
 parOpts = info (optsInfo <**> helper)
@@ -55,6 +55,8 @@ main = do
   let llcode = showModule (codeGen prog)
   writeFile _outPath llcode
   hPutStr stderr $ unlines ["OK"]
+  print (codeGen prog)
+  whenJust _exePath (llvmCompile _outPath)
   exitSuccess
   where
     jvlErrorShow :: Show e => e -> IO a
@@ -70,8 +72,8 @@ llvmCompile llc exec = do
   callProcess "llvm-link-3.8" [bc, runtimebc, "-o", linkedbc]
   callProcess "llc-3.8" [linkedbc, "-filetype=obj", "-o", obj]
   callProcess "gcc" [obj, "-o", exec]
-  where
-    obj = "tmp.o"
-    runtimebc = "/home/jan/projects/javalette/lib/runtime.bc"
-    bc = "tmp.bc"
-    linkedbc = "tmpall.bc"
+    where
+      obj = "tmp.o"
+      runtimebc = "/home/jan/projects/javalette/lib/runtime.bc"
+      bc = "tmp.bc"
+      linkedbc = "tmpall.bc"
