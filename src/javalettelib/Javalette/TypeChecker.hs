@@ -1,7 +1,7 @@
 {-# LANGUAGE FlexibleContexts    #-}
 {-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE ViewPatterns        #-}
-module Javalette.Typechecker where
+module Javalette.TypeChecker where
 
 import           Control.Monad
 import           Control.Monad.Except
@@ -31,7 +31,7 @@ type TypeSignature = ([Type], Type)
 type FunTable = Map Ident TypeSignature
 type Level = Int
 data Env = Env {
-  _funtable :: FunTable
+  _funtable    :: FunTable
   , _varlookup :: VarLookup
   }
 
@@ -92,10 +92,10 @@ addVar lvl var t = do
   vt@(vt0:_) <- get
   case Map.lookup var vt0 of
     Nothing -> insertVar vt
-    Just _ -> errDupVarDef var
+    Just _  -> errDupVarDef var
   where
     insertVar (vt0:vt) = put $ Map.insert var t vt0 : vt
-    insertVar _ = error "empty VarTable stack"
+    insertVar _        = error "empty VarTable stack"
 
 -- | Create a function lookup from a table.
 varLookup :: MonadState VarTable m => m VarLookup

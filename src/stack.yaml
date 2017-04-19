@@ -1,5 +1,4 @@
-resolver: lts-6.30
+resolver: lts-8.0
 packages:
 - '.'
-extra-deps:
-  - llvm-general-pure-3.5.1.0 # doesn't compile with ghc-8
+extra-deps: []

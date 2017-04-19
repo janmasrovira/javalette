@@ -4,15 +4,15 @@ module Javalette.Main where
 import Data.Functor
 import Extra
 import Javalette.Parser
-import Javalette.Typechecker
-import LLVM.General.AST         (Module)
-import LLVM.General.PrettyPrint
+import Javalette.TypeChecker
 import Options.Applicative
 import Control.Monad.Extra
 import System.Exit
 import System.IO
 import System.Process
+import Data.Monoid
 
+import LLVM.IR
 import Javalette.CodeGenerator
 
 data CLIOpts = Opts {
@@ -33,8 +33,6 @@ optsInfo = Opts
   <*> optional (strOption (
     short 'x'
     <> metavar "FILE"
-    -- <> value "a.x"
-    -- <> showDefault
     <> help "Output executable file"))
 
 parOpts :: ParserInfo CLIOpts
@@ -43,19 +41,15 @@ parOpts = info (optsInfo <**> helper)
      <> progDesc "Compile a Javalette source file"
      <> header "jlc - The Javalette compiler" )
 
-showModule :: Module -> String
-showModule = showPretty
-
 main :: IO ()
 main = do
   Opts{..} <- execParser parOpts
   res <- parse <$> readFile _srcPath
   prog <- except jvlError return res
   void $ except jvlErrorShow return (checkProgram prog)
-  let llcode = showModule (codeGen prog)
-  writeFile _outPath llcode
+  let llcode = ppModule (codeGen prog)
+  -- writeFile _outPath llcode
   hPutStr stderr $ unlines ["OK"]
-  print (codeGen prog)
   whenJust _exePath (llvmCompile _outPath)
   exitSuccess
   where

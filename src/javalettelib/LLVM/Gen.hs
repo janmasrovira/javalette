@@ -2,8 +2,10 @@
 module LLVM.Gen where
 
 import           Control.Monad.State
+import           Data.List
 import           Data.Map            (Map)
 import qualified Data.Map            as Map
+import           Data.Maybe
 import           Extra
 import           LLVM.IR
 
@@ -40,4 +42,37 @@ iniState = CS {
     entryLabel = "entry"
 
 label :: MonadState CS m => m Label
-label = undefined
+label = do
+  cs <- get
+  let Just (l, ls) = uncons (_labels cs)
+  put cs {_labels = ls}
+  return l
+
+newBlockId :: MonadState CS m => m Int
+newBlockId = do
+  cs <- get
+  let i = _nextBlockId cs
+  put cs {_nextBlockId = i + 1}
+  return i
+
+startBlock :: MonadState CS m => m Label
+startBlock = do
+  l <- label
+  i <- newBlockId
+  let b = emptyBlockBuilder i
+  setBlock l b
+  setCurrentBlock l
+  return l
+
+setCurrentBlock :: MonadState CS m => Label -> m ()
+setCurrentBlock l = modify $ \cs -> cs {_currentBlock = l}
+
+getBlock :: MonadState CS m => Label -> m BlockBuilder
+getBlock l = fromJust . Map.lookup l <$> gets _blockTable
+
+setBlock :: MonadState CS m => Label -> BlockBuilder -> m ()
+setBlock l b = modify $ \cs -> cs {_blockTable = Map.insert l b (_blockTable cs)}
+
+closeBlock :: MonadState CS m => Label -> Terminator -> m ()
+closeBlock l term = do
+  undefined
