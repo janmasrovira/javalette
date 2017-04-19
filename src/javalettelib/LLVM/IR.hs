@@ -1,4 +1,3 @@
-{-# LANGUAGE GeneralizedNewtypeDeriving #-}
 module LLVM.IR where
 
 import Extra
@@ -35,7 +34,7 @@ data TopDef =
   deriving (Show)
 
 newtype Module = Module [TopDef]
-  deriving (Show, Monoid)
+  deriving (Show)
 
 data Assigned a =
   Var := a
@@ -97,10 +96,12 @@ ppTopDef td = case td of
     ppBlock (BasicBlock l body term) = unlines [ppLabel l, ppBody body, ppTerm term]
     ppTerm t = case t of
       Br l -> unwords ["br", l]
-      BrCond c l1 l2 -> unwords ["br", "i1", ppValue c, ",", "label", l1, ",", "label", l2]
+      BrCond c l1 l2 -> unwords
+        ["br", "i1", ppValue c, ",", ppLabelRef l1, ",", ppLabelRef l2]
       RetVoid -> "ret void"
       Ret t v -> unwords [ppType t, ppValue v]
     ppLabel l = l ++ ":"
+    ppLabelRef l = unwords ["label", '%':l]
     ppBody body = unlines ["{", unlines (map (ppAssigned ppInstruction) body) , "}"]
     ppHeader decl ty fun args = unwords [decl, ppType ty, '@':fun, ppArgumentsParens args]
 
