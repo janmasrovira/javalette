@@ -23,6 +23,8 @@ library
                        Javalette.Main
                        Javalette.Typechecker
                        Javalette.Parser
+                       LLVM.Gen
+                       LLVM.IR
   other-modules:       Javalette.Grammar.ErrM
                        Javalette.Grammar.LexJavalette
                        Javalette.Grammar.ParJavalette
