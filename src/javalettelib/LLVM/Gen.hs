@@ -1,5 +1,11 @@
+{-# LANGUAGE NamedFieldPuns #-}
 {-# LANGUAGE FlexibleContexts #-}
-module LLVM.Gen where
+{-# LANGUAGE RecordWildCards  #-}
+module LLVM.Gen (
+  label
+  , startBlock
+  , closeCurrentBlock
+  ) where
 
 import           Control.Monad.State
 import           Data.List
@@ -11,7 +17,7 @@ import           LLVM.IR
 
 data BlockBuilder = BlockBuilder {
   _id             :: Int
-  , _instructions :: [Instruction]
+  , _instructions :: [Assigned Instruction]
   , _terminator   :: Maybe Terminator
   }
 
@@ -38,8 +44,9 @@ iniState = CS {
   , _nextBlockId = 1
   , _varTable = [mempty]
   }
-  where
-    entryLabel = "entry"
+
+entryLabel :: Label
+entryLabel = "entry"
 
 label :: MonadState CS m => m Label
 label = do
@@ -47,6 +54,9 @@ label = do
   let Just (l, ls) = uncons (_labels cs)
   put cs {_labels = ls}
   return l
+
+label' :: MonadState CS m => String -> m Label
+label' str = ((str ++ "_") ++) <$> label
 
 newBlockId :: MonadState CS m => m Int
 newBlockId = do
@@ -60,7 +70,7 @@ startBlock = do
   l <- label
   i <- newBlockId
   let b = emptyBlockBuilder i
-  setBlock l b
+  setBlock b l
   setCurrentBlock l
   return l
 
@@ -70,9 +80,55 @@ setCurrentBlock l = modify $ \cs -> cs {_currentBlock = l}
 getBlock :: MonadState CS m => Label -> m BlockBuilder
 getBlock l = fromJust . Map.lookup l <$> gets _blockTable
 
-setBlock :: MonadState CS m => Label -> BlockBuilder -> m ()
-setBlock l b = modify $ \cs -> cs {_blockTable = Map.insert l b (_blockTable cs)}
+setBlock :: MonadState CS m => BlockBuilder -> Label -> m ()
+setBlock b l = modify $ \cs -> cs {_blockTable = Map.insert l b (_blockTable cs)}
 
-closeBlock :: MonadState CS m => Label -> Terminator -> m ()
-closeBlock l term = do
-  undefined
+modifyBlock :: MonadState CS m => (BlockBuilder -> BlockBuilder) -> Label -> m ()
+modifyBlock f l = modify $ \cs -> cs {_blockTable = Map.adjust f l (_blockTable cs)}
+
+withCurrent :: MonadState CS m => (Label -> m a) -> m a
+withCurrent = (gets _currentBlock >>=)
+
+closeBlock :: MonadState CS m => Terminator -> Label -> m ()
+closeBlock term l = do
+  b <- getBlock l
+  let b'
+        | Just _ <- _terminator b = error "already closed"
+        | otherwise = b {_terminator = Just term}
+  setBlock b' l
+
+buildBlock :: (Label, BlockBuilder) -> BasicBlock
+buildBlock (l, BlockBuilder{..})
+  | [] <- _instructions = error "no instructions"
+  | Nothing <- _terminator = error "not closed"
+  | Just t <- _terminator = BasicBlock l (reverse _instructions) t
+
+closeCurrentBlock :: MonadState CS m => Terminator -> m ()
+closeCurrentBlock = withCurrent . closeBlock
+
+emit :: MonadState CS m => Assigned Instruction -> m ()
+emit i = withCurrent (modifyBlock (appendInstr i))
+  where
+    appendInstr i (BlockBuilder ix is t) = BlockBuilder ix (i:is) t
+
+inttype :: Type
+inttype = IntegerType 64
+
+add :: MonadState CS m => Value -> Value -> m Value
+add a b = res (Add inttype a b)
+
+sub :: MonadState CS m => Value -> Value -> m Value
+sub a b = res (Sub inttype a b)
+
+mul :: MonadState CS m => Value -> Value -> m Value
+mul a b = res (Mul inttype a b)
+
+newLocal :: MonadState CS m => m Value
+newLocal = NVar <$> label
+
+res :: MonadState CS m => Instruction -> m Value
+res i = do
+  r <- newLocal
+  let a = r := i
+  emit a
+  return r

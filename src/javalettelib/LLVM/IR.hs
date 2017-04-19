@@ -9,14 +9,9 @@ data Type =
   | Pointer Type
   deriving (Show)
 
-data Var =
-  NVar String
-  | UVar Int
-  | Global String
-  deriving (Show)
-
 data Value =
-  Var Var
+  NVar String
+  | Global String
   | IntLit Int
   | DoubleLit Double
   deriving (Show)
@@ -37,15 +32,15 @@ newtype Module = Module [TopDef]
   deriving (Show)
 
 data Assigned a =
-  Var := a
+  Value := a
   | NoAssigned a
   deriving (Show)
 
 data Instruction =
   Call Type String [Argument]
   | Alloca1 Type
-  | Store Type Var Value
-  | Load Type Var
+  | Store Type Value Value
+  | Load Type Value
   | Add Type Value Value
   | Sub Type Value Value
   | Mul Type Value Value
@@ -114,16 +109,11 @@ ppArguments args = commaSep (map ppArgument args)
 ppArgumentsParens :: [(Type, String)] -> String
 ppArgumentsParens = parens . ppArguments
 
-ppVar :: Var -> String
-ppVar v = case v of
-  NVar x   -> '%':x
-  UVar ix  -> '%':show ix
-  Global x -> '@':x
-
 ppValue :: Value -> String
 ppValue v = case v of
-  Var var     -> ppVar var
   IntLit i    -> show i
+  NVar x   -> '%':x
+  Global x -> '@':x
   DoubleLit d -> show d
 
 ppType :: Type -> String
@@ -135,15 +125,15 @@ ppType t = case t of
 
 ppAssigned :: (a -> String) -> Assigned a -> String
 ppAssigned pp a = case a of
-  var := x     -> unwords [ppVar var, "=", pp x]
+  var := x     -> unwords [ppValue var, "=", pp x]
   NoAssigned x -> pp x
 
 ppInstruction :: Instruction -> String
 ppInstruction i = case i of
   Alloca1 ty -> unwords ["alloca", ppType ty]
   Store t ptr val -> unwords
-    ["store", ppType t, ppValue val, ",", ppType (Pointer t), ppVar ptr]
-  Load t ptr -> unwords ["load", ppType t, ",", ppType (Pointer t), ppVar ptr]
+    ["store", ppType t, ppValue val, ",", ppType (Pointer t), ppValue ptr]
+  Load t ptr -> unwords ["load", ppType t, ",", ppType (Pointer t), ppValue ptr]
   Add t a b -> binop "add" t a b
   Sub t a b -> binop "sub" t a b
   Mul t a b -> binop "mul" t a b
@@ -155,7 +145,7 @@ ppInstruction i = case i of
   FDiv t a b -> binop "fdiv" t a b
   ICmp c t a b -> unwords ["icmp", ppIComparison c, ppType t, ppValue a, ",", ppValue b]
   FCmp c t a b -> unwords ["fcmp", ppFComparison c, ppType t, ppValue a, ",", ppValue b]
-  Call t fun args -> unwords ["call", ppType t, ppVar (Global fun), ppArgumentsParens args]
+  Call t fun args -> unwords ["call", ppType t, ppValue (Global fun), ppArgumentsParens args]
   where
     binop op t a b = unwords [op, ppType t, ppValue a, ",", ppValue b]
 
