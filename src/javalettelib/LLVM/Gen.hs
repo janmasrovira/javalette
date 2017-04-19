@@ -1,23 +1,24 @@
+{-# LANGUAGE FlexibleContexts #-}
 module LLVM.Gen where
 
 import           Control.Monad.State
-import           Data.Map             (Map)
-import qualified Data.Map             as Map
+import           Data.Map            (Map)
+import qualified Data.Map            as Map
 import           Extra
 import           LLVM.IR
 
 data BlockBuilder = BlockBuilder {
-  _id :: Int
+  _id             :: Int
   , _instructions :: [Instruction]
-  , _terminator :: Maybe Terminator
+  , _terminator   :: Maybe Terminator
   }
 
 data CS = CS {
-  _labels :: [Label]
-  , _blockTable :: Map Label BlockBuilder
+  _labels         :: [Label]
+  , _blockTable   :: Map Label BlockBuilder
   , _currentBlock :: Label
-  , _nextId :: Int
-  , _varTable :: [Map String Value]
+  , _nextBlockId  :: Int
+  , _varTable     :: [Map String Value]
   }
 
 data GlobalEnv = GEnv {
@@ -29,11 +30,14 @@ emptyBlockBuilder idb = BlockBuilder idb [] Nothing
 
 iniState :: CS
 iniState = CS {
-  _labels = enumAll ['a'..'z']
+  _labels = enumWords ['a'..'z']
   , _blockTable = Map.singleton entryLabel (BlockBuilder 0 [] Nothing)
   , _currentBlock = entryLabel
-  , _nextId = 1
+  , _nextBlockId = 1
   , _varTable = [mempty]
   }
   where
     entryLabel = "entry"
+
+label :: MonadState CS m => m Label
+label = undefined

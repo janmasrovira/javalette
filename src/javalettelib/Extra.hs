@@ -37,7 +37,7 @@ commaSep = intercalate ", "
 parens :: String -> String
 parens s = "(" ++ s ++ ")"
 
-enumAll :: [a] -> [[a]]
-enumAll a = go [[]]
+enumWords :: [a] -> [[a]]
+enumWords a = go [[]]
   where go lshorter = let t = [ x:shorter | x <- a, shorter <- lshorter ]
                      in t ++ go t
