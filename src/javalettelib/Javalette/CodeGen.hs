@@ -22,6 +22,7 @@ doubletype = FloatingPointType 64 IEEE
 inttype :: Type
 inttype = IntegerType 64
 
+booltype :: Type
 booltype = IntegerType 1
 
 data CodegenState
