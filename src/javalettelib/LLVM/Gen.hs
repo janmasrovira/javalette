@@ -1,16 +1,45 @@
-{-# LANGUAGE NamedFieldPuns #-}
 {-# LANGUAGE FlexibleContexts #-}
+{-# LANGUAGE NamedFieldPuns   #-}
 {-# LANGUAGE RecordWildCards  #-}
 module LLVM.Gen (
-  label
+  -- * Monads
+  execCS
+  , CS
+  , execLS
+  -- * Top definitions
+  , declare
+  , define
+  -- * Types
+  , int64
+  , bool
+  -- * Blocks
   , startBlock
   , closeCurrentBlock
+  , mayRetVoid
+  -- * Variables
+  , withScope
+  , declareVar
+  , storeToVar
+  , loadVar
+  -- * Call
+  , call
+  , callVoid
+  , ret
+  -- * Arithmetic
+  , add
+  , sub
+  , mul
+  -- * Others
+  , unreachable
+  -- * Debug
+  , verbatim
   ) where
 
 import           Control.Monad.State
+import           Control.Monad.Writer
 import           Data.List
-import           Data.Map            (Map)
-import qualified Data.Map            as Map
+import           Data.Map             (Map)
+import qualified Data.Map             as Map
 import           Data.Maybe
 import           Extra
 import           LLVM.IR
@@ -26,15 +55,27 @@ data CS = CS {
   , _blockTable   :: Map Label BlockBuilder
   , _currentBlock :: Label
   , _nextBlockId  :: Int
-  , _varTable     :: [Map String Value]
+  , _varTable     :: [Map String (Type, Value)]
   }
 
 data GlobalEnv = GEnv {
   _funTable :: Map String (Type, [Type])
   }
 
+declare :: MonadWriter [TopDef] m => Type -> String -> [Argument] -> m ()
+declare t fun args = tell1 (DeclareDef t fun args)
+
+define :: MonadWriter [TopDef] m => Type -> String -> [Argument] -> [BasicBlock] -> m ()
+define t fun args b = tell1 (DefineDef t fun args b)
+
+execLS :: Writer [TopDef] a -> Module
+execLS = Module . execWriter
+
 emptyBlockBuilder :: Int -> BlockBuilder
 emptyBlockBuilder idb = BlockBuilder idb [] Nothing
+
+execCS :: State CS a -> [BasicBlock]
+execCS = map buildBlock . sortOn (_id . snd) . Map.assocs . _blockTable . (`execState`iniState)
 
 iniState :: CS
 iniState = CS {
@@ -55,6 +96,7 @@ label = do
   put cs {_labels = ls}
   return l
 
+-- | Custom label
 label' :: MonadState CS m => String -> m Label
 label' str = ((str ++ "_") ++) <$> label
 
@@ -99,36 +141,107 @@ closeBlock term l = do
 
 buildBlock :: (Label, BlockBuilder) -> BasicBlock
 buildBlock (l, BlockBuilder{..})
-  | [] <- _instructions = error "no instructions"
-  | Nothing <- _terminator = error "not closed"
+  -- | [] <- _instructions = error "block with no instructions" -- NOTE: the terminator is an instruction
+  | Nothing <- _terminator = error "block not closed"
   | Just t <- _terminator = BasicBlock l (reverse _instructions) t
 
 closeCurrentBlock :: MonadState CS m => Terminator -> m ()
 closeCurrentBlock = withCurrent . closeBlock
 
-emit :: MonadState CS m => Assigned Instruction -> m ()
-emit i = withCurrent (modifyBlock (appendInstr i))
-  where
-    appendInstr i (BlockBuilder ix is t) = BlockBuilder ix (i:is) t
+pushScope :: MonadState CS m => m ()
+pushScope = modify $ \cs -> cs {_varTable = mempty:_varTable cs}
 
-inttype :: Type
-inttype = IntegerType 64
+popScope :: MonadState CS m => m ()
+popScope = modify $ \cs -> cs {_varTable = tail (_varTable cs)}
+
+withScope :: MonadState CS m => m a -> m a
+withScope ma = pushScope >> ma <* popScope
+
+-- | Returns the pointer to the declared variable.
+declareVar :: MonadState CS m => Type -> String -> m Value
+declareVar ty var = do
+  t:ts <- gets _varTable
+  ptr <- alloca1 ty
+  let t' = Map.insert var (ty, ptr) t -- NOTE: if var has type J.Int, then ty ==
+                                      -- int64 and ptr has type (Pointer int64)
+  modify $ \cs -> cs {_varTable = t':ts}
+  return ptr
+
+alloca1 :: MonadState CS m => Type -> m Value
+alloca1 t = res (Alloca1 t)
+
+store :: MonadState CS m => Type -> Value -> Value -> m ()
+store ty val ptr = emitVoid (Store ty val ptr)
+
+load :: MonadState CS m => Type -> Value -> m Value
+load ty ptr = res (Load ty ptr)
+
+lookupVar :: MonadState CS m => String -> m (Type, Value)
+lookupVar var = do
+  lu <- lookupMaps var <$> gets _varTable
+  case lu of
+    Just r@(_tyVar, _ptr) -> return r
+    _ -> error $ "Variable " ++ var ++ " not declared"
+
+-- | var := val
+storeToVar :: MonadState CS m => String -> Value -> m ()
+storeToVar var val = do
+  (tyVar, ptr) <- lookupVar var
+  store tyVar val ptr
+
+loadVar :: MonadState CS m => String -> m (Type, Value)
+loadVar var = do
+  (tyVar, ptr) <- lookupVar var
+  reg <- load tyVar ptr
+  return (tyVar, reg)
+
+emit :: MonadState CS m => Assigned Instruction -> m ()
+emit i = withCurrent (modifyBlock appendInstr)
+  where appendInstr (BlockBuilder ix is t) = BlockBuilder ix (i:is) t
+
+emitVoid :: MonadState CS m => Instruction -> m ()
+emitVoid = emit . NoAssigned
+
+int64 :: Type
+int64 = IntegerType 64
+
+bool :: Type
+bool = IntegerType 1
 
 add :: MonadState CS m => Value -> Value -> m Value
-add a b = res (Add inttype a b)
+add a b = res (Add int64 a b)
 
 sub :: MonadState CS m => Value -> Value -> m Value
-sub a b = res (Sub inttype a b)
+sub a b = res (Sub int64 a b)
 
 mul :: MonadState CS m => Value -> Value -> m Value
-mul a b = res (Mul inttype a b)
+mul a b = res (Mul int64 a b)
+
+call :: MonadState CS m => Type -> String -> [(Type, Value)] -> m Value
+call t f args = res (Call t f args)
+
+callVoid :: MonadState CS m => String -> [(Type, Value)] -> m ()
+callVoid f args = emitVoid (Call VoidType f args)
+
+ret :: MonadState CS m => Type -> Value -> m ()
+ret ty val = closeCurrentBlock (Ret ty val)
+
+unreachable :: MonadState CS m => m ()
+unreachable = emitVoid Unreachable
+
+verbatim :: MonadState CS m => String -> m ()
+verbatim = emitVoid . Verbatim
 
 newLocal :: MonadState CS m => m Value
-newLocal = NVar <$> label
+newLocal = LVar <$> label
 
 res :: MonadState CS m => Instruction -> m Value
 res i = do
   r <- newLocal
-  let a = r := i
-  emit a
+  emit (r := i)
   return r
+
+mayRetVoid :: MonadState CS m => m ()
+mayRetVoid = do
+  t <- _terminator <$> withCurrent getBlock
+  when (isNothing t) (closeCurrentBlock RetVoid)

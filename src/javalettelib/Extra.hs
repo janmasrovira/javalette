@@ -2,6 +2,7 @@ module Extra where
 
 import           Control.Monad.Except
 import           Control.Monad.State
+import           Control.Monad.Writer
 import           Data.List
 import           Data.List.Extra
 import           Data.Map             (Map)
@@ -41,3 +42,12 @@ enumWords :: [a] -> [[a]]
 enumWords a = go [[]]
   where go lshorter = let t = [ x:shorter | x <- a, shorter <- lshorter ]
                      in t ++ go t
+
+tell1 :: (MonadWriter (f a) m, Applicative f) => a -> m ()
+tell1 = tell . pure
+
+inden :: Int -> String -> String
+inden k = unlines . map (replicate k ' ' ++) . lines
+
+indenLines :: Int -> [String] -> [String]
+indenLines k = map (replicate k ' ' ++)

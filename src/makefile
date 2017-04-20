@@ -53,3 +53,10 @@ pack:
 	cd $(projRootDir) && tar --exclude-from=.tarignore -czf handin/partX-Y.tar.gz $(handinContents)
 	cd $(testerDir) && stack exec runhaskell --resolver=$(resolver) $(package-flags) -- Grade.hs $(projRootDir)/handin -s $(jlcName)
 	cd $(handinDir) && rm -rf graderTestSuite $(jlcName) $(handinContents)
+
+# Debug
+.PHONY:
+run: $(jlc)
+	$(jlc) $(JVL) -x exe
+	rm -f tmp*
+	./exe

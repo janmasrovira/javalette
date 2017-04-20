@@ -7,11 +7,11 @@ data Type =
   | VoidType
   | DoubleType
   | Pointer Type
-  deriving (Show)
+  deriving (Eq, Show)
 
 data Value =
-  NVar String
-  | Global String
+  LVar String
+  | GVar String
   | IntLit Int
   | DoubleLit Double
   deriving (Show)
@@ -26,6 +26,7 @@ data BasicBlock =
 data TopDef =
   DefineDef Type String [Argument] [BasicBlock]
   | DeclareDef Type String [Argument]
+  -- | DefineGlobal Type
   deriving (Show)
 
 newtype Module = Module [TopDef]
@@ -37,7 +38,7 @@ data Assigned a =
   deriving (Show)
 
 data Instruction =
-  Call Type String [Argument]
+  Call Type String [(Type, Value)]
   | Alloca1 Type
   | Store Type Value Value
   | Load Type Value
@@ -52,6 +53,9 @@ data Instruction =
   | FDiv Type Value Value
   | ICmp IComparison Type Value Value
   | FCmp FComparison Type Value Value
+  | Unreachable
+  -- DEBUG
+  | Verbatim String
   deriving (Show)
 
 data Terminator =
@@ -87,21 +91,22 @@ ppTopDef td = case td of
   DeclareDef ty fun args -> ppHeader "declare" ty fun args
   DefineDef ty fun args blocks -> unlines [ppHeader "define" ty fun args, ppBlocks blocks]
   where
-    ppBlocks = unlines . map ppBlock
-    ppBlock (BasicBlock l body term) = unlines [ppLabel l, ppBody body, ppTerm term]
+    ppBlocks = unlines . (\x -> ["{"] ++ x ++ ["}"]) . map ppBlock
+    ppBlock (BasicBlock l body term) = unlines
+      [ppLabel l, inden 2 $ ppBody body, inden 2 $ ppTerm term]
     ppTerm t = case t of
       Br l -> unwords ["br", l]
       BrCond c l1 l2 -> unwords
         ["br", "i1", ppValue c, ",", ppLabelRef l1, ",", ppLabelRef l2]
       RetVoid -> "ret void"
-      Ret t v -> unwords [ppType t, ppValue v]
+      Ret t v -> unwords ["ret", ppType t, ppValue v]
     ppLabel l = l ++ ":"
     ppLabelRef l = unwords ["label", '%':l]
-    ppBody body = unlines ["{", unlines (map (ppAssigned ppInstruction) body) , "}"]
+    ppBody body = unlines (map (ppAssigned ppInstruction) body)
     ppHeader decl ty fun args = unwords [decl, ppType ty, '@':fun, ppArgumentsParens args]
 
 ppArgument :: (Type, String) -> String
-ppArgument (ty, arg) = unwords [ppType ty, arg]
+ppArgument (ty, arg) = unwords [ppType ty, ppValue (LVar arg)]
 
 ppArguments :: [(Type, String)] -> String
 ppArguments args = commaSep (map ppArgument args)
@@ -112,8 +117,8 @@ ppArgumentsParens = parens . ppArguments
 ppValue :: Value -> String
 ppValue v = case v of
   IntLit i    -> show i
-  NVar x   -> '%':x
-  Global x -> '@':x
+  LVar x      -> '%':x
+  GVar x      -> '@':x
   DoubleLit d -> show d
 
 ppType :: Type -> String
@@ -121,7 +126,7 @@ ppType t = case t of
   VoidType      -> "void"
   IntegerType n -> "i" ++ show n
   DoubleType    -> "double"
-  Pointer t'     -> ppType t' ++ "*"
+  Pointer t'    -> ppType t' ++ "*"
 
 ppAssigned :: (a -> String) -> Assigned a -> String
 ppAssigned pp a = case a of
@@ -131,7 +136,7 @@ ppAssigned pp a = case a of
 ppInstruction :: Instruction -> String
 ppInstruction i = case i of
   Alloca1 ty -> unwords ["alloca", ppType ty]
-  Store t ptr val -> unwords
+  Store t val ptr -> unwords
     ["store", ppType t, ppValue val, ",", ppType (Pointer t), ppValue ptr]
   Load t ptr -> unwords ["load", ppType t, ",", ppType (Pointer t), ppValue ptr]
   Add t a b -> binop "add" t a b
@@ -145,9 +150,15 @@ ppInstruction i = case i of
   FDiv t a b -> binop "fdiv" t a b
   ICmp c t a b -> unwords ["icmp", ppIComparison c, ppType t, ppValue a, ",", ppValue b]
   FCmp c t a b -> unwords ["fcmp", ppFComparison c, ppType t, ppValue a, ",", ppValue b]
-  Call t fun args -> unwords ["call", ppType t, ppValue (Global fun), ppArgumentsParens args]
+  Call t fun args -> unwords ["call", ppType t, ppValue (GVar fun),
+                              parens (commaSep (map ppTypeValue args))]
+  Unreachable -> "unreachable"
+  Verbatim v -> v
   where
     binop op t a b = unwords [op, ppType t, ppValue a, ",", ppValue b]
+
+ppTypeValue :: (Type, Value) -> String
+ppTypeValue (t, v) = unwords [ppType t, ppValue v]
 
 ppIComparison :: IComparison -> String
 ppIComparison c = case c of

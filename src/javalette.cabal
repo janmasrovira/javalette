@@ -10,7 +10,7 @@ maintainer:          janmasrovira@gmail.com
 copyright:           Jan Mas Rovira
 category:            unspecified
 build-type:          Simple
-extra-source-files:  src/Javalette/Javalette.cf
+extra-source-files:  javalettelib/Javalette/Javalette.cf
                      makefile
 cabal-version:       >=1.22
 

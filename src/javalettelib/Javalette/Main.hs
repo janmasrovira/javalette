@@ -48,7 +48,8 @@ main = do
   prog <- except jvlError return res
   void $ except jvlErrorShow return (checkProgram prog)
   let llcode = ppModule (codeGen prog)
-  -- writeFile _outPath llcode
+  writeFile _outPath llcode
+  putStrLn llcode
   hPutStr stderr $ unlines ["OK"]
   whenJust _exePath (llvmCompile _outPath)
   exitSuccess
