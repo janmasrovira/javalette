@@ -4,8 +4,10 @@
 module LLVM.Gen (
   -- * Monads
   execCS
+  , runCS
   , CS
   , GlobalEnv
+  , mkGEnv
   , execLS
   -- * Top definitions
   , declare
@@ -22,6 +24,7 @@ module LLVM.Gen (
   -- * Variables
   , withScope
   , declareVar
+  , bindArg
   , storeToVar
   , loadVar
   -- * Call
@@ -47,9 +50,10 @@ module LLVM.Gen (
   , verbatim
   ) where
 
-import Control.Monad.Reader
+import           Control.Monad.Reader
 import           Control.Monad.State
 import           Control.Monad.Writer
+import           Data.Bifunctor
 import           Data.List
 import           Data.Map             (Map)
 import qualified Data.Map             as Map
@@ -76,6 +80,9 @@ data GlobalEnv = GEnv {
   _funTable :: Map String (Type, [Type])
   }
 
+mkGEnv :: Map String (Type, [Type]) -> GlobalEnv
+mkGEnv = GEnv
+
 lookupFun :: MonadReader GlobalEnv m => String -> m (Type, [Type])
 lookupFun fun = do
   r <- Map.lookup fun <$> asks _funTable
@@ -98,6 +105,11 @@ emptyBlockBuilder idb = BlockBuilder idb [] Nothing
 
 execCS :: State CS a -> [BasicBlock]
 execCS = map buildBlock . sortOn (_id . snd) . Map.assocs . _blockTable . (`execState`iniState)
+
+runCS :: State CS a -> (a, [BasicBlock])
+runCS = second (map buildBlock . sortOn (_id . snd) . Map.assocs . _blockTable) . (`runState`iniState)
+
+
 
 iniState :: CS
 iniState = CS {
@@ -155,7 +167,7 @@ closeBlock :: MonadState CS m => Terminator -> Label -> m ()
 closeBlock term l = do
   b <- getBlock l
   let b'
-        | Just _ <- _terminator b = error "already closed"
+        | Just _ <- _terminator b = b --  error $ "already closed: " ++ show b
         | otherwise = b {_terminator = Just term}
   setBlock b' l
 
@@ -180,12 +192,18 @@ withScope ma = pushScope >> ma <* popScope
 -- | Returns the pointer to the declared variable.
 declareVar :: MonadState CS m => Type -> String -> m Value
 declareVar ty var = do
-  t:ts <- gets _varTable
   ptr <- alloca1 ty
-  let t' = Map.insert var (ty, ptr) t -- NOTE: if var has type J.Int, then ty ==
-                                      -- int64 and ptr has type (Pointer int64)
-  modify $ \cs -> cs {_varTable = t':ts}
+  insertVarToTable ty var ptr
   return ptr
+
+insertVarToTable :: MonadState CS m => Type -> String -> Value -> m ()
+insertVarToTable ty var ptr = do
+  t:ts <- gets _varTable
+  let t' = Map.insert var (ty, ptr) t
+  modify $ \cs -> cs {_varTable = t':ts}
+
+bindArg :: MonadState CS m => Type -> String -> Value -> m ()
+bindArg = insertVarToTable
 
 alloca1 :: MonadState CS m => Type -> m Value
 alloca1 t = res (Alloca1 t)
@@ -201,7 +219,7 @@ lookupVar var = do
   lu <- lookupMaps var <$> gets _varTable
   case lu of
     Just r@(_tyVar, _ptr) -> return r
-    _ -> error $ "Variable " ++ var ++ " not declared"
+    _                     -> error $ "Variable " ++ var ++ " not declared"
 
 -- | var := val
 storeToVar :: MonadState CS m => String -> Value -> m ()

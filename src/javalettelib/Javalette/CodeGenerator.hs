@@ -8,7 +8,9 @@ module Javalette.CodeGenerator (codeGen) where
 import           Control.Monad.Reader
 import           Control.Monad.State
 import           Control.Monad.Writer
+import qualified Data.Map as Map
 
+import           Extra
 import           Javalette.Grammar.AbsJavalette
 import           Javalette.TypeChecker          (staticEvalBool)
 import           LLVM.Gen
@@ -21,20 +23,36 @@ codeGen (Prog ds) = execLS $ (`runReaderT` glenv) $ do
   mapM_ genTopDef ds
   where
     glenv :: GlobalEnv
-    glenv = undefined
+    glenv = mkGEnv (Map.union importedFuns (Map.fromList (map funSig ds)))
+      where
+        funSig (FnDef (mapType -> t) (Ident fun) (map getArgType -> tys) _) =
+          (fun, (t, tys))
+        getArgType (Argument ty _) = mapType ty
     externals = sequence_ [
       declare IR.VoidType "printInt" [(int64, "n")]
       , declare int64 "readInt" []
       ]
+    importedFuns = Map.fromList [
+      ("printInt", (IR.VoidType, [int64]))]
 
 genTopDef :: (MonadReader GlobalEnv m, MonadWriter [IR.TopDef] m) => TopDef -> m ()
 genTopDef (FnDef (mapType -> t) (Ident fun) args (Block body)) = do
   genv <- ask
-  define t fun [] (gbody genv)
+  let (rargs, blocks) = gbody genv
+  define t fun rargs blocks
   where
-    gbody env = execCS $ (`runReaderT` env) $ do
+    argtypes = map (\(Argument ty _) -> mapType ty) args
+    bindArgu (Argument (mapType -> ty) (Ident var)) reg = do
+      -- bindArg ty var (IR.LVar ptr)
+      ptr <- declareVar ty var
+      storeToVar var (IR.LVar reg)
+      return (ty, ptr)
+    gbody env = runCS $ (`runReaderT` env) $ do
+      argptrs <- replicateM (length args) label
+      rargs <- zipWithM bindArgu args argptrs
       genStmts body
       when (t == IR.VoidType) mayRetVoid
+      return $ zip argtypes (argptrs)
 
 genStmts :: forall m. (MonadReader GlobalEnv m, MonadState CS m) => [Stmt] -> m ()
 genStmts [] = return ()
@@ -160,6 +178,7 @@ genExp e = case e of
   Neg a                 -> gneg a
   Not a                 -> gnot a
   ERel a rel b          -> grel a rel b
+  EMul a op b           -> gmul a op b
   _                     -> undefined
   where
     grel a rel b = do
@@ -188,13 +207,20 @@ genExp e = case e of
         Minus
           | ty == int64 -> (int64, ) <$> sub ra rb
           | otherwise -> undefined
+    gmul a op b = do
+      (ty, ra) <- genExp a
+      rb <- snd <$> genExp b
+      case op of
+        Times
+          | ty == int64 -> (int64, ) <$> mul ra rb
+          | otherwise -> undefined
     gapp :: String -> [Expr] -> m (IR.Type, IR.Value)
     gapp fun args = do
       rargs <- mapM genExp args
       retty <- lookupRetType fun
       case retty of
         IR.VoidType -> error "void expression"
-        _           -> undefined
+        _           -> (retty, ) <$> call retty fun rargs
     mapRelOp :: RelOp -> IR.Type -> Either IR.IComparison IR.FComparison
     mapRelOp rel ty = case rel of
       LTH -> p (IR.SLT, IR.OLT)
@@ -206,7 +232,7 @@ genExp e = case e of
       where p
               | IR.IntegerType _ <- ty = Left . fst
               | IR.DoubleType <- ty = Right . snd
-              | otherwise = undefined
+              | otherwise = error $ "cannot compare things of type " ++ show ty
 
 one :: IR.Type -> IR.Value
 one ty = numlit ty 1
