@@ -25,10 +25,18 @@ module LLVM.Gen (
   , call
   , callVoid
   , ret
+  , retVoid
   -- * Arithmetic
   , add
   , sub
   , mul
+  -- * Relations and branches
+  , label
+  , label'
+  , icmp
+  , fcmp
+  , br
+  , brCond
   -- * Others
   , unreachable
   -- * Debug
@@ -107,14 +115,12 @@ newBlockId = do
   put cs {_nextBlockId = i + 1}
   return i
 
-startBlock :: MonadState CS m => m Label
-startBlock = do
-  l <- label
+startBlock :: MonadState CS m => Label -> m ()
+startBlock l = do
   i <- newBlockId
   let b = emptyBlockBuilder i
   setBlock b l
   setCurrentBlock l
-  return l
 
 setCurrentBlock :: MonadState CS m => Label -> m ()
 setCurrentBlock l = modify $ \cs -> cs {_currentBlock = l}
@@ -220,11 +226,26 @@ mul a b = res (Mul int64 a b)
 call :: MonadState CS m => Type -> String -> [(Type, Value)] -> m Value
 call t f args = res (Call t f args)
 
+icmp :: MonadState CS m => IComparison -> Type -> Value -> Value -> m Value
+icmp cmp ty a b = res (ICmp cmp ty a b)
+
+fcmp :: MonadState CS m => FComparison -> Type -> Value -> Value -> m Value
+fcmp cmp ty a b = res (FCmp cmp ty a b)
+
+br :: MonadState CS m => Label -> m ()
+br l = closeCurrentBlock (Br l)
+
+brCond :: MonadState CS m => Value -> Label -> Label -> m ()
+brCond val ltrue lfalse = closeCurrentBlock (BrCond val ltrue lfalse)
+
 callVoid :: MonadState CS m => String -> [(Type, Value)] -> m ()
 callVoid f args = emitVoid (Call VoidType f args)
 
 ret :: MonadState CS m => Type -> Value -> m ()
 ret ty val = closeCurrentBlock (Ret ty val)
+
+retVoid :: MonadState CS m => m ()
+retVoid = closeCurrentBlock RetVoid
 
 unreachable :: MonadState CS m => m ()
 unreachable = emitVoid Unreachable

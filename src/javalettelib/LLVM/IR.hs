@@ -95,7 +95,7 @@ ppTopDef td = case td of
     ppBlock (BasicBlock l body term) = unlines
       [ppLabel l, inden 2 $ ppBody body, inden 2 $ ppTerm term]
     ppTerm t = case t of
-      Br l -> unwords ["br", l]
+      Br l -> unwords ["br", ppLabelRef l]
       BrCond c l1 l2 -> unwords
         ["br", "i1", ppValue c, ",", ppLabelRef l1, ",", ppLabelRef l2]
       RetVoid -> "ret void"

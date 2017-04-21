@@ -146,11 +146,12 @@ checkReachRet fun ss = unless (any reachRet ss) (errMissingRet fun)
       Cond (staticEvalBool -> Just True) a -> reachRet a
       While (staticEvalBool -> Just True) a -> reachRet a
       _                -> False
-    staticEvalBool :: Expr -> Maybe Bool
-    staticEvalBool e = case e of
-      ELitTrue  -> Just True
-      ELitFalse -> Just False
-      _         -> Nothing
+
+staticEvalBool :: Expr -> Maybe Bool
+staticEvalBool e = case e of
+  ELitTrue  -> Just True
+  ELitFalse -> Just False
+  _         -> Nothing
 
 -- | Checks that a statement is type-correct.
 checkStmt :: forall m. (MonadState VarTable m, MonadReader FunTable m, MonadError Error m) => Type -> Stmt -> m ()
