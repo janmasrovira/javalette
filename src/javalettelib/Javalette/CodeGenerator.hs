@@ -5,6 +5,7 @@
 {-# LANGUAGE ViewPatterns        #-}
 module Javalette.CodeGenerator (codeGen) where
 
+import           Control.Monad.Reader
 import           Control.Monad.State
 import           Control.Monad.Writer
 
@@ -15,29 +16,27 @@ import qualified LLVM.IR                        as IR
 
 
 codeGen :: Program -> IR.Module
-codeGen (Prog ds) = execLS $ do
+codeGen (Prog ds) = execLS $ (`runReaderT` glenv) $ do
   externals
   mapM_ genTopDef ds
   where
+    glenv :: GlobalEnv
+    glenv = undefined
     externals = sequence_ [
       declare IR.VoidType "printInt" [(int64, "n")]
       , declare int64 "readInt" []
       ]
 
-genTopDef :: MonadWriter [IR.TopDef] m => TopDef -> m ()
-genTopDef (FnDef (mapType -> t) (Ident fun) args (Block body)) =
-  define t fun [] gbody
+genTopDef :: (MonadReader GlobalEnv m, MonadWriter [IR.TopDef] m) => TopDef -> m ()
+genTopDef (FnDef (mapType -> t) (Ident fun) args (Block body)) = do
+  genv <- ask
+  define t fun [] (gbody genv)
   where
-    gbody = execCS $ do
+    gbody env = execCS $ (`runReaderT` env) $ do
       genStmts body
       when (t == IR.VoidType) mayRetVoid
-    gbody' = execCS $ do
-      a <- call int64 "readInt" []
-      callVoid "printInt" [(int64, a)]
-      closeCurrentBlock (IR.Ret int64 (IR.IntLit 0))
-      return ()
 
-genStmts :: forall m. MonadState CS m => [Stmt] -> m ()
+genStmts :: forall m. (MonadReader GlobalEnv m, MonadState CS m) => [Stmt] -> m ()
 genStmts [] = return ()
 genStmts (s:ss) = case s of
   SExp e            -> genVoidExp e >> genStmts ss
@@ -45,12 +44,22 @@ genStmts (s:ss) = case s of
   Ass (Ident var) e -> gass var e >> genStmts ss
   Return e          -> gret e
   Empty             -> return () >> genStmts ss
-  BStmt (Block ss)  -> withScope (genStmts ss) >> genStmts ss
+  BStmt (Block b)   -> withScope (genStmts b) >> genStmts ss
   VReturn           -> retVoid
   Cond c t          -> gcond c t >> genStmts ss
   CondElse c t f    -> gcondelse c t f >> genStmts ss
-  _                 -> undefined
+  While c w         -> gwhile c w
+  Incr (Ident var)  -> incr var >> genStmts ss
+  Decr (Ident var)  -> decr var >> genStmts ss
   where
+    decr var = do
+      (ty, val) <- loadVar var
+      r <- sub val (one ty)
+      storeToVar var r
+    incr var = do
+      (ty, val) <- loadVar var
+      r <- add (one ty) val
+      storeToVar var r
     initItem :: Type -> Item -> m ()
     initItem (mapType -> t) i = case i of
       NoInit (Ident var) -> void $ declareVar t var
@@ -95,6 +104,27 @@ genStmts (s:ss) = case s of
           br lend
           startBlock lend
             where sc = staticEvalBool c
+    gwhile c s
+      | Just False <- sc = genStmts ss
+      | Just True <- sc = do
+          lbody <- label' "while"
+          startBlock lbody
+          withScope (genStmts [s])
+          br lbody
+      | otherwise = do
+          lcond <- label' "cond"
+          lbody <- label' "body"
+          lend <- label' "endwhile"
+          br lcond
+          startBlock lcond
+          rc <- snd <$> genExp c
+          brCond rc lbody lend
+          startBlock lbody
+          withScope (genStmts [s])
+          br lcond
+          startBlock lend
+          genStmts ss
+      where sc = staticEvalBool c
 
 
 mapType :: Type -> IR.Type
@@ -105,10 +135,7 @@ mapType t = case t of
   Bool   -> bool
   _      -> error "mapType"
 
-lookupRetType :: Monad m => String -> m IR.Type
-lookupRetType fun = return IR.VoidType
-
-genVoidExp :: forall m. MonadState CS m => Expr -> m ()
+genVoidExp :: forall m. (MonadReader GlobalEnv m, MonadState CS m) => Expr -> m ()
 genVoidExp e = case e of
   EApp (Ident fun) args -> do
     retty <- lookupRetType fun
@@ -121,7 +148,7 @@ genVoidExp e = case e of
       rargs <- mapM genExp args
       callVoid fun rargs
 
-genExp :: forall m. MonadState CS m => Expr -> m (IR.Type, IR.Value)
+genExp :: forall m. (MonadReader GlobalEnv m, MonadState CS m) => Expr -> m (IR.Type, IR.Value)
 genExp e = case e of
   ELitInt int           -> return (int64, IR.IntLit (fromInteger int))
   ELitDouble d          -> return (IR.DoubleType, IR.DoubleLit d)
@@ -146,12 +173,7 @@ genExp e = case e of
       (ty, re) <- genExp a
       let z = zero ty
       (ty, ) <$> sub z re
-    numlit ty n = case ty of
-      IR.DoubleType    -> IR.DoubleLit $ fromIntegral n
-      IR.IntegerType _ -> IR.IntLit n
-      _                -> error "not a numeric type"
     zero ty =  numlit ty 0
-    one ty = numlit ty 1
     gnot a = do
       ra <- snd <$> genExp a
       (bool, ) <$> add (one bool) ra -- TODO: negation not tested
@@ -161,6 +183,7 @@ genExp e = case e of
       case op of
         Plus
           | ty == int64 -> (int64, ) <$> add ra rb
+          | ty == IR.DoubleType -> (IR.DoubleType, ) <$> fadd ra rb
           | otherwise -> undefined
         Minus
           | ty == int64 -> (int64, ) <$> sub ra rb
@@ -184,3 +207,12 @@ genExp e = case e of
               | IR.IntegerType _ <- ty = Left . fst
               | IR.DoubleType <- ty = Right . snd
               | otherwise = undefined
+
+one :: IR.Type -> IR.Value
+one ty = numlit ty 1
+
+numlit :: IR.Type -> Int -> IR.Value
+numlit ty n = case ty of
+  IR.DoubleType    -> IR.DoubleLit $ fromIntegral n
+  IR.IntegerType _ -> IR.IntLit n
+  _                -> error "not a numeric type"

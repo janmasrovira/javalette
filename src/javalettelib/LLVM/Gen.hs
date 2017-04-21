@@ -5,10 +5,13 @@ module LLVM.Gen (
   -- * Monads
   execCS
   , CS
+  , GlobalEnv
   , execLS
   -- * Top definitions
   , declare
   , define
+  , lookupFun
+  , lookupRetType
   -- * Types
   , int64
   , bool
@@ -28,6 +31,7 @@ module LLVM.Gen (
   , retVoid
   -- * Arithmetic
   , add
+  , fadd
   , sub
   , mul
   -- * Relations and branches
@@ -43,6 +47,7 @@ module LLVM.Gen (
   , verbatim
   ) where
 
+import Control.Monad.Reader
 import           Control.Monad.State
 import           Control.Monad.Writer
 import           Data.List
@@ -57,6 +62,7 @@ data BlockBuilder = BlockBuilder {
   , _instructions :: [Assigned Instruction]
   , _terminator   :: Maybe Terminator
   }
+  deriving (Show)
 
 data CS = CS {
   _labels         :: [Label]
@@ -69,6 +75,14 @@ data CS = CS {
 data GlobalEnv = GEnv {
   _funTable :: Map String (Type, [Type])
   }
+
+lookupFun :: MonadReader GlobalEnv m => String -> m (Type, [Type])
+lookupFun fun = do
+  r <- Map.lookup fun <$> asks _funTable
+  return $ fromMaybe (error ("function " ++ fun ++ " not defined")) r
+
+lookupRetType :: MonadReader GlobalEnv  m => String -> m Type
+lookupRetType fun = fst <$> lookupFun fun
 
 declare :: MonadWriter [TopDef] m => Type -> String -> [Argument] -> m ()
 declare t fun args = tell1 (DeclareDef t fun args)
@@ -146,9 +160,9 @@ closeBlock term l = do
   setBlock b' l
 
 buildBlock :: (Label, BlockBuilder) -> BasicBlock
-buildBlock (l, BlockBuilder{..})
+buildBlock (l, b@BlockBuilder{..})
   -- | [] <- _instructions = error "block with no instructions" -- NOTE: the terminator is an instruction
-  | Nothing <- _terminator = error "block not closed"
+  | Nothing <- _terminator = error $ "block not closed: " ++ show b
   | Just t <- _terminator = BasicBlock l (reverse _instructions) t
 
 closeCurrentBlock :: MonadState CS m => Terminator -> m ()
@@ -213,6 +227,9 @@ int64 = IntegerType 64
 
 bool :: Type
 bool = IntegerType 1
+
+fadd :: MonadState CS m => Value -> Value -> m Value
+fadd a b = res (FAdd int64 a b)
 
 add :: MonadState CS m => Value -> Value -> m Value
 add a b = res (Add int64 a b)
