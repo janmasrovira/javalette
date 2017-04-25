@@ -17,6 +17,7 @@ module LLVM.Gen (
   -- * Types
   , int64
   , bool
+  , string
   -- * Blocks
   , startBlock
   , closeCurrentBlock
@@ -32,11 +33,19 @@ module LLVM.Gen (
   , callVoid
   , ret
   , retVoid
-  -- * Arithmetic
+  -- * Arithmetic and logic
   , add
   , fadd
   , sub
+  , fsub
   , mul
+  , fmul
+  , sdiv
+  , fdiv
+  , srem
+  , land
+  , lor
+  , lxor
   -- * Relations and branches
   , label
   , label'
@@ -243,11 +252,17 @@ emitVoid = emit . NoAssigned
 int64 :: Type
 int64 = IntegerType 64
 
+string :: Type
+string = undefined
+
 bool :: Type
 bool = IntegerType 1
 
 fadd :: MonadState CS m => Value -> Value -> m Value
 fadd a b = res (FAdd int64 a b)
+
+fsub :: MonadState CS m => Value -> Value -> m Value
+fsub a b = res (FSub int64 a b)
 
 add :: MonadState CS m => Value -> Value -> m Value
 add a b = res (Add int64 a b)
@@ -257,6 +272,27 @@ sub a b = res (Sub int64 a b)
 
 mul :: MonadState CS m => Value -> Value -> m Value
 mul a b = res (Mul int64 a b)
+
+fmul :: MonadState CS m => Value -> Value -> m Value
+fmul a b = res (FMul DoubleType a b)
+
+sdiv :: MonadState CS m => Value -> Value -> m Value
+sdiv a b = res (SDiv int64 a b)
+
+fdiv :: MonadState CS m => Value -> Value -> m Value
+fdiv a b = res (FDiv DoubleType a b)
+
+srem :: MonadState CS m => Value -> Value -> m Value
+srem a b = res (SRem int64 a b)
+
+land :: MonadState CS m => Type -> Value -> Value -> m Value
+land t a b = res (And t a b)
+
+lor :: MonadState CS m => Type -> Value -> Value -> m Value
+lor t a b = res (Or t a b)
+
+lxor :: MonadState CS m => Type -> Value -> Value -> m Value
+lxor t a b = res (Xor t a b)
 
 call :: MonadState CS m => Type -> String -> [(Type, Value)] -> m Value
 call t f args = res (Call t f args)

@@ -1,39 +1,38 @@
 {-# LANGUAGE RecordWildCards #-}
 module Javalette.Main where
 
+import Control.Monad.Extra
 import Data.Functor
+import Data.Maybe
+import Data.Monoid
 import Extra
 import Javalette.Parser
 import Javalette.TypeChecker
 import Options.Applicative
-import Control.Monad.Extra
 import System.Exit
+import System.FilePath
 import System.IO
 import System.Process
-import Data.Monoid
 
-import LLVM.IR
 import Javalette.CodeGenerator
+import LLVM.IR
 
 data CLIOpts = Opts {
-  _srcPath   :: FilePath
-  , _outPath :: FilePath
-  , _exePath :: Maybe FilePath
+  _srcPath    :: FilePath
+  , _outName  :: Maybe String
+  , _buildExe :: Bool
   }
 
 optsInfo :: Parser CLIOpts
 optsInfo = Opts
   <$> argument str (metavar "FILE")
-  <*> strOption (
-    short 'o'
-    <> metavar "FILE"
-    <> value "a.ll"
-    <> showDefault
-    <> help "Output LLVM file")
   <*> optional (strOption (
+    short 'o'
+    <> metavar "STRING"
+    <> help "Output name"))
+  <*> switch (
     short 'x'
-    <> metavar "FILE"
-    <> help "Output executable file"))
+    <> help "Output executable file")
 
 parOpts :: ParserInfo CLIOpts
 parOpts = info (optsInfo <**> helper)
@@ -44,16 +43,28 @@ parOpts = info (optsInfo <**> helper)
 main :: IO ()
 main = do
   Opts{..} <- execParser parOpts
+  let
+    name :: String
+    name = fromMaybe (takeFileName _srcPath) _outName
+    outf ext = replaceFileName _srcPath name -<.> ext
+    llpath = outf ".ll"
+    bcpath = outf ".bc"
+    exepath = outf ".x"
+    linkedbc = outf ".ln.bc"
   res <- parse <$> readFile _srcPath
   prog <- except jvlError return res
   void $ except jvlErrorShow return (checkProgram prog)
   let llcode = ppModule (codeGen prog)
-  writeFile _outPath llcode
+  writeFile llpath llcode
   putStrLn llcode
   hPutStr stderr $ unlines ["OK"]
-  whenJust _exePath (llvmCompile _outPath)
+  llvmCompileBc llpath bcpath
+  when _buildExe (compileExe bcpath linkedbc exepath)
   exitSuccess
   where
+    compileExe bcpath linkedbc exepath = do
+      llvmLinkRuntime bcpath linkedbc
+      llvmCompile linkedbc exepath
     jvlErrorShow :: Show e => e -> IO a
     jvlErrorShow err = jvlError (show err)
     jvlError :: String -> IO a
@@ -61,14 +72,19 @@ main = do
         hPutStr stderr $ unlines ["ERROR", err]
         exitFailure
 
+llvmCompileBc :: FilePath -> FilePath -> IO ()
+llvmCompileBc llc bcpath =
+  callProcess "llvm-as-3.8" [llc, "-o", bcpath]
+
+llvmLinkRuntime :: FilePath -> FilePath -> IO ()
+llvmLinkRuntime bcpath linkedbc =
+  callProcess "llvm-link-3.8" [bcpath, runtimebc, "-o", linkedbc]
+  where
+    runtimebc = "/home/jan/projects/javalette/lib/runtime.bc"
+
 llvmCompile :: FilePath -> FilePath -> IO ()
-llvmCompile llc exec = do
-  callProcess "llvm-as-3.8" [llc, "-o", "tmp.bc"]
-  callProcess "llvm-link-3.8" [bc, runtimebc, "-o", linkedbc]
+llvmCompile linkedbc exec = do
   callProcess "llc-3.8" [linkedbc, "-filetype=obj", "-o", obj]
   callProcess "gcc" [obj, "-o", exec]
     where
-      obj = "tmp.o"
-      runtimebc = "/home/jan/projects/javalette/lib/runtime.bc"
-      bc = "tmp.bc"
-      linkedbc = "tmpall.bc"
+      obj = replaceExtension linkedbc ".o"

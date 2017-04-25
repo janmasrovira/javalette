@@ -53,6 +53,9 @@ data Instruction =
   | FDiv Type Value Value
   | ICmp IComparison Type Value Value
   | FCmp FComparison Type Value Value
+  | And Type Value Value
+  | Or Type Value Value
+  | Xor Type Value Value
   | Unreachable
   -- DEBUG
   | Verbatim String
@@ -148,6 +151,9 @@ ppInstruction i = case i of
   FSub t a b -> binop "fsub" t a b
   FMul t a b -> binop "fmul" t a b
   FDiv t a b -> binop "fdiv" t a b
+  And t a b -> binop "and" t a b
+  Or t a b -> binop "or" t a b
+  Xor t a b -> binop "xor" t a b
   ICmp c t a b -> unwords ["icmp", ppIComparison c, ppType t, ppValue a, ",", ppValue b]
   FCmp c t a b -> unwords ["fcmp", ppFComparison c, ppType t, ppValue a, ",", ppValue b]
   Call t fun args -> unwords ["call", ppType t, ppValue (GVar fun),

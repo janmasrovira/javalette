@@ -41,7 +41,13 @@ $(docDir)/javalette.pdf: $(docDir)/javalette.org
 .PHONY: test
 test: $(jlc) $(libDir)/runtime.bc
 	echo "testing"
+	cd $(testerDir) &&	stack exec runhaskell --resolver=$(resolver) $(package-flags) -- Grade.hs $(projRootDir) -s $(jlcName) -b LLVM
+
+.PHONY: test1
+test1: $(jlc) $(libDir)/runtime.bc
+	echo "testing"
 	cd $(testerDir) &&	stack exec runhaskell --resolver=$(resolver) $(package-flags) -- Grade.hs $(projRootDir) -s $(jlcName)
+
 
 .PHONY: clean
 clean:
@@ -57,6 +63,6 @@ pack:
 # Debug
 .PHONY:
 run: $(jlc)
-	$(jlc) $(JVL) -x exe
-	rm -f tmp*
-	./exe
+	$(jlc) $(JVL).jl -x
+	rm -f $(JVL).bc $(JVL).ln.bc $(JVL).o $(JVL).ln.o
+	./$(JVL).x

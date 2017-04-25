@@ -8,12 +8,12 @@ module Javalette.CodeGenerator (codeGen) where
 import           Control.Monad.Reader
 import           Control.Monad.State
 import           Control.Monad.Writer
-import qualified Data.Map as Map
+import qualified Data.Map                       as Map
 
 import           Extra
 import           Javalette.Grammar.AbsJavalette
-import           Javalette.TypeChecker          (staticEvalBool)
-import           LLVM.Gen
+import           Javalette.TypeChecker          (staticEvalBool, reachRet)
+import           LLVM.Gen                       as IR
 import qualified LLVM.IR                        as IR
 
 
@@ -33,7 +33,12 @@ codeGen (Prog ds) = execLS $ (`runReaderT` glenv) $ do
       , declare int64 "readInt" []
       ]
     importedFuns = Map.fromList [
-      ("printInt", (IR.VoidType, [int64]))]
+      ("printInt", (IR.VoidType, [int64]))
+      , ("printDouble", (IR.VoidType, [IR.DoubleType]))
+      , ("printString", (IR.VoidType, [string]))
+      , ("readInt", (int64, []))
+      , ("readDouble", (IR.DoubleType, []))
+      ]
 
 genTopDef :: (MonadReader GlobalEnv m, MonadWriter [IR.TopDef] m) => TopDef -> m ()
 genTopDef (FnDef (mapType -> t) (Ident fun) args (Block body)) = do
@@ -43,7 +48,6 @@ genTopDef (FnDef (mapType -> t) (Ident fun) args (Block body)) = do
   where
     argtypes = map (\(Argument ty _) -> mapType ty) args
     bindArgu (Argument (mapType -> ty) (Ident var)) reg = do
-      -- bindArg ty var (IR.LVar ptr)
       ptr <- declareVar ty var
       storeToVar var (IR.LVar reg)
       return (ty, ptr)
@@ -83,67 +87,67 @@ genStmts (s:ss) = case s of
       NoInit (Ident var) -> void $ declareVar t var
       Init (Ident var) e -> do
         void $ declareVar t var
-        vexp <- snd <$> genExp e
+        vexp <- genExp' e
         storeToVar var vexp
     gdecl ty = mapM_ (initItem ty)
     gret e = do
       (ty, res) <- genExp e
       ret ty res
     gass var e = do
-      res <- snd <$> genExp e
+      res <- genExp' e
       storeToVar var res
     gcondelse c t f
      | Just False <- sc = withScope (genStmts [f])
      | Just True <- sc = withScope (genStmts [t])
      | otherwise = do
-         rc <- snd <$> genExp c
+         rc <- genExp' c
          ltrue <- label' "iftrue"
          lfalse <- label' "iffalse"
          lend <- label' "endif"
          brCond rc ltrue lfalse
          startBlock ltrue
          withScope (genStmts [t])
-         br lend
+         unless rets (br lend)
          startBlock lfalse
          withScope (genStmts [f])
-         br lend
-         startBlock lend
+         unless rets (br lend >> startBlock lend)
       where sc = staticEvalBool c
+            rets = reachRet (CondElse c t f)
     gcond c s
       | Just False <- sc = return ()
       | Just True <- sc = withScope (genStmts [s])
       | otherwise = do
-          rc <- snd <$> genExp c
+          rc <- genExp' c
           ltrue <- label' "iftrue"
           lend <- label' "endif"
           brCond rc ltrue lend
           startBlock ltrue
           withScope $ genStmts [s]
-          br lend
-          startBlock lend
+          unless rets (br lend >> startBlock lend)
             where sc = staticEvalBool c
+                  rets = reachRet (Cond c s)
     gwhile c s
       | Just False <- sc = genStmts ss
       | Just True <- sc = do
           lbody <- label' "while"
+          br lbody
           startBlock lbody
           withScope (genStmts [s])
-          br lbody
+          unless rets (br lbody)
       | otherwise = do
           lcond <- label' "cond"
           lbody <- label' "body"
           lend <- label' "endwhile"
           br lcond
           startBlock lcond
-          rc <- snd <$> genExp c
+          rc <- genExp' c
           brCond rc lbody lend
           startBlock lbody
           withScope (genStmts [s])
           br lcond
-          startBlock lend
-          genStmts ss
+          unless rets (startBlock lend >> genStmts ss)
       where sc = staticEvalBool c
-
+            rets = reachRet (While c s)
 
 mapType :: Type -> IR.Type
 mapType t = case t of
@@ -166,6 +170,9 @@ genVoidExp e = case e of
       rargs <- mapM genExp args
       callVoid fun rargs
 
+genExp' :: forall m. (MonadReader GlobalEnv m, MonadState CS m) => Expr -> m IR.Value
+genExp' e = genExp' e
+
 genExp :: forall m. (MonadReader GlobalEnv m, MonadState CS m) => Expr -> m (IR.Type, IR.Value)
 genExp e = case e of
   ELitInt int           -> return (int64, IR.IntLit (fromInteger int))
@@ -179,11 +186,13 @@ genExp e = case e of
   Not a                 -> gnot a
   ERel a rel b          -> grel a rel b
   EMul a op b           -> gmul a op b
+  EAnd a b              -> gand a b
+  EOr a b               -> gor a b
   _                     -> undefined
   where
     grel a rel b = do
       (ty, ra) <- genExp a
-      rb <- snd <$> genExp b
+      rb <- genExp' b
       let icmp' r = icmp r ty ra rb
           fcmp' r = fcmp r ty ra rb
           irrel = mapRelOp rel ty
@@ -194,26 +203,43 @@ genExp e = case e of
       (ty, ) <$> sub z re
     zero ty =  numlit ty 0
     gnot a = do
-      ra <- snd <$> genExp a
-      (bool, ) <$> add (one bool) ra -- TODO: negation not tested
+      ra <- genExp' a
+      (bool, ) <$> icmp IR.Eq bool ra (IR.IntLit 0)
     gadd a op b = do
       (ty, ra) <- genExp a
-      rb <- snd <$> genExp b
+      rb <- genExp' b
       case op of
         Plus
           | ty == int64 -> (int64, ) <$> add ra rb
           | ty == IR.DoubleType -> (IR.DoubleType, ) <$> fadd ra rb
-          | otherwise -> undefined
+          | otherwise -> error "type error"
         Minus
           | ty == int64 -> (int64, ) <$> sub ra rb
+          | ty == IR.DoubleType -> (IR.DoubleType, ) <$> fsub ra rb
           | otherwise -> undefined
     gmul a op b = do
       (ty, ra) <- genExp a
-      rb <- snd <$> genExp b
+      rb <- genExp' b
       case op of
         Times
           | ty == int64 -> (int64, ) <$> mul ra rb
-          | otherwise -> undefined
+          | ty == IR.DoubleType -> (IR.DoubleType, ) <$> fmul ra rb
+          | otherwise -> error "times"
+        Div
+          | ty == int64 -> (int64, ) <$> sdiv ra rb
+          | ty == IR.DoubleType -> (IR.DoubleType, ) <$> fdiv ra rb
+          | otherwise -> error "div"
+        Mod
+          | ty == int64 -> (int64, ) <$> srem ra rb
+          | otherwise -> error "mod"
+    gor a b = do -- TODO: lazy or
+      ra <- genExp' a
+      rb <- genExp' b
+      (bool, ) <$> lor bool ra rb
+    gand a b = do -- TODO: lazy and
+      ra <- genExp' a
+      rb <- genExp' b
+      (bool, ) <$> land bool ra rb
     gapp :: String -> [Expr] -> m (IR.Type, IR.Value)
     gapp fun args = do
       rargs <- mapM genExp args
@@ -223,16 +249,17 @@ genExp e = case e of
         _           -> (retty, ) <$> call retty fun rargs
     mapRelOp :: RelOp -> IR.Type -> Either IR.IComparison IR.FComparison
     mapRelOp rel ty = case rel of
-      LTH -> p (IR.SLT, IR.OLT)
-      LE  -> p (IR.SLE, IR.OLE)
-      GTH -> p (IR.SGT, IR.OGT)
-      GE  -> p (IR.SGE, IR.OGE)
-      EQU -> p (IR.Eq, IR.OEq)
-      NE  -> p (IR.NotEq, IR.ONE)
-      where p
+      LTH -> sel (IR.SLT, IR.OLT)
+      LE  -> sel (IR.SLE, IR.OLE)
+      GTH -> sel (IR.SGT, IR.OGT)
+      GE  -> sel (IR.SGE, IR.OGE)
+      EQU -> sel (IR.Eq, IR.OEq)
+      NE  -> sel (IR.NotEq, IR.ONE)
+      where sel
               | IR.IntegerType _ <- ty = Left . fst
               | IR.DoubleType <- ty = Right . snd
               | otherwise = error $ "cannot compare things of type " ++ show ty
+
 
 one :: IR.Type -> IR.Value
 one ty = numlit ty 1

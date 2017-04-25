@@ -134,18 +134,18 @@ checkStmts ret = mapM_ (checkStmt ret)
 -- | Checks that each branch has a return.
 checkReachRet :: forall m. MonadError Error m => Ident -> [Stmt] -> m ()
 checkReachRet fun ss = unless (any reachRet ss) (errMissingRet fun)
-  where
-    reachRet :: Stmt -> Bool
-    reachRet s = case s of
-      Return _            -> True
-      BStmt (Block b) -> any reachRet b
-      CondElse c a b -> case staticEvalBool c of
-        Nothing    -> all reachRet [a, b]
-        Just True  -> reachRet a
-        Just False -> reachRet b
-      Cond (staticEvalBool -> Just True) a -> reachRet a
-      While (staticEvalBool -> Just True) a -> reachRet a
-      _                -> False
+
+reachRet :: Stmt -> Bool
+reachRet s = case s of
+  Return _            -> True
+  BStmt (Block b) -> any reachRet b
+  CondElse c a b -> case staticEvalBool c of
+    Nothing    -> all reachRet [a, b]
+    Just True  -> reachRet a
+    Just False -> reachRet b
+  Cond (staticEvalBool -> Just True) a -> reachRet a
+  While (staticEvalBool -> Just True) a -> reachRet a
+  _                -> False
 
 staticEvalBool :: Expr -> Maybe Bool
 staticEvalBool e = case e of
