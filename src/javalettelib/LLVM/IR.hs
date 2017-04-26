@@ -113,6 +113,9 @@ ppTopDef td = case td of
     ppBody body = unlines (map (ppAssigned ppInstruction) body)
     ppHeader decl ty fun args = unwords [decl, ppType ty, '@':fun, ppArgumentsParens args]
 
+endnull :: String -> String
+endnull = (++"\\00")
+
 ppArgument :: (Type, String) -> String
 ppArgument (ty, arg) = unwords [ppType ty, ppValue (LVar arg)]
 
@@ -128,7 +131,7 @@ ppValue v = case v of
   LVar x        -> '%':x
   GVar x        -> '@':x
   DoubleLit d   -> show d
-  StringLit str -> 'c':show str
+  StringLit str -> 'c':'"':str ++ "\""
 
 ppType :: Type -> String
 ppType t = case t of

@@ -130,12 +130,13 @@ runCS = second (map buildBlock . sortOn (_id . snd) . Map.assocs . _blockTable) 
 
 defineStrings :: MonadWriter [TopDef] m => [String] -> m (Map String (Type, Value))
 defineStrings strs = do
-  sequence_ [ internalGlobalConstant var ty (StringLit str)
-            | (str, (ty, var)) <- assocs ]
+  sequence_ [ internalGlobalConstant var (arrTy (length str + 1)) (StringLit str0)
+            | (str, (_, var)) <- assocs, let str0 = endnull str]
   return (Map.fromList assocs)
   where
-    assocs = [ (str, (arrTy str, var)) | (str, var) <- zip strs vars ]
-    arrTy str = Array (length str) char
+    assocs = [ (str, (arrTy (length str + 1), var))
+             | (str, var) <- zip strs vars, let str0 = endnull str]
+    arrTy len = Array len char
     vars = [ GVar $ "glob_str_" ++  show i | i <- [0..]]
 
 getStringPtr :: (MonadState CS m, MonadReader GlobalEnv m) => String -> m (Type, Value)

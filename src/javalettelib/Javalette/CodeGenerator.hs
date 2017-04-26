@@ -33,10 +33,11 @@ codeGen p@(Prog ds) = execLS $ do
           (fun, (t, tys))
         getArgType (Argument ty _) = mapType ty
     externals = sequence_ [
-      declare retty fun args | (fun, (retty, args)) <- funSigs]
+      declare retty fun args | (fun, (retty, args)) <- externalSigs]
     globalStrings = collectStrings p
-    importedFuns = Map.fromList (map (second (second (map fst))) funSigs)
-    funSigs = [
+    importedFuns = Map.fromList [(fun, (retty, map fst args))
+                                | (fun, (retty, args)) <- externalSigs]
+    externalSigs = [
       ("printInt", (IR.VoidType, [(int64, "n")]))
       , ("printDouble", (IR.VoidType, [(IR.DoubleType, "d")]))
       , ("printString", (IR.VoidType, [(string, "ptr")]))
