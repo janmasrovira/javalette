@@ -39,11 +39,11 @@ codeGen p@(Prog ds) = execLS $ do
     importedFuns = Map.fromList [(fun, (retty, map fst args))
                                 | (fun, (retty, args)) <- externalSigs]
     externalSigs = [
-      ("printInt", (IR.VoidType, [(int64, "n")]))
-      , ("printDouble", (IR.VoidType, [(IR.DoubleType, "d")]))
-      , ("printString", (IR.VoidType, [(string, "ptr")]))
-      , ("readInt", (int64, []))
-      , ("readDouble", (IR.DoubleType, []))
+      ("printInt", (voidType, [(int64Type, "n")]))
+      , ("printDouble", (voidType, [(doubleType, "d")]))
+      , ("printString", (voidType, [(stringType, "ptr")]))
+      , ("readInt", (int64Type, []))
+      , ("readDouble", (doubleType, []))
       ]
 
 collectStrings :: Program -> [String]
@@ -76,7 +76,7 @@ genTopDef (FnDef (mapType -> t) (Ident fun) args (Block body)) = do
       argptrs <- replicateM (length args) label
       zipWithM_ bindArgu args argptrs
       genStmts body
-      when (t == IR.VoidType) mayRetVoid
+      when (t == voidType) mayRetVoid
       return $ zip argtypes argptrs
 
 genStmts :: forall m. (MonadReader GlobalEnv m, MonadState CS m) => [Stmt] -> m ()
@@ -108,9 +108,9 @@ genStmts (s:ss) = case s of
       NoInit (Ident var) -> do
         void $ declareVar t var
         if
-          | t == int64 -> genStmts [Ass (Ident var) (ELitInt 0)]
-          | t == IR.DoubleType -> genStmts [Ass (Ident var) (ELitDouble 0)]
-          | t == bool -> genStmts [Ass (Ident var) ELitFalse]
+          | t == int64Type -> genStmts [Ass (Ident var) (ELitInt 0)]
+          | t == doubleType -> genStmts [Ass (Ident var) (ELitDouble 0)]
+          | t == boolType -> genStmts [Ass (Ident var) ELitFalse]
           | otherwise -> return ()
       Init (Ident var) e -> do
         vexp <- genExp' e
@@ -178,18 +178,18 @@ genStmts (s:ss) = case s of
 
 mapType :: Type -> IR.Type
 mapType t = case t of
-  Int    -> int64
-  Double -> IR.DoubleType
-  Void   -> IR.VoidType
-  Bool   -> bool
-  String -> string
+  Int    -> int64Type
+  Double -> doubleType
+  Void   -> voidType
+  Bool   -> boolType
+  String -> stringType
   -- _      -> error "mapType"
 
 genVoidExp :: forall m. (MonadReader GlobalEnv m, MonadState CS m) => Expr -> m ()
 genVoidExp e = case e of
   EApp (Ident fun) args -> do
     retty <- lookupRetType fun
-    if retty == IR.VoidType
+    if retty == voidType
       then gvoidapp fun args
       else void (genExp e)
   _ -> void (genExp e)
@@ -203,20 +203,20 @@ genExp' e = snd <$> genExp e
 
 genExp :: forall m. (MonadReader GlobalEnv m, MonadState CS m) => Expr -> m (IR.Type, IR.Value)
 genExp e = case e of
-  ELitInt int           -> return (int64, IR.IntLit (fromInteger int))
-  ELitDouble d          -> return (IR.DoubleType, IR.DoubleLit d)
+  ELitInt int           -> return (int64Type, IR.IntLit (fromInteger int))
+  ELitDouble d          -> return (doubleType, IR.DoubleLit d)
   EAdd a op b           -> gadd a op b
   EApp (Ident fun) args -> gapp fun args
   EVar (Ident var)      -> loadVar var
-  ELitTrue              -> return (bool, IR.IntLit 1)
-  ELitFalse             -> return (bool, IR.IntLit 0)
+  ELitTrue              -> return (boolType, IR.IntLit 1)
+  ELitFalse             -> return (boolType, IR.IntLit 0)
   Neg a                 -> gneg a
   Not a                 -> gnot a
   ERel a rel b          -> grel a rel b
   EMul a op b           -> gmul a op b
   EAnd a b              -> glorand True a b
   EOr a b               -> glorand False a b
-  EString str           -> gstr str
+  EString str           -> getStringPtr str
   where
     grel a rel b = do
       (ty, ra) <- genExp a
@@ -224,44 +224,44 @@ genExp e = case e of
       let icmp' r = icmp r ty ra rb
           fcmp' r = fcmp r ty ra rb
           irrel = mapRelOp rel ty
-      (bool, ) <$> either icmp' fcmp' irrel
+      (boolType, ) <$> either icmp' fcmp' irrel
     gneg a = do
       (ty, re) <- genExp a
       let z = zero ty
       if
-        | int64 == ty -> (ty, ) <$> sub z re
-        | IR.DoubleType == ty -> (ty, ) <$> fsub z re
+        | int64Type == ty -> (ty, ) <$> sub z re
+        | doubleType == ty -> (ty, ) <$> fsub z re
         | otherwise -> error "neg"
     zero ty =  numlit ty 0
     gnot a = do
       ra <- genExp' a
-      (bool, ) <$> icmp IR.Eq bool ra (IR.IntLit 0)
+      (boolType, ) <$> icmp IR.Eq boolType ra (IR.IntLit 0)
     gadd a op b = do
       (ty, ra) <- genExp a
       rb <- genExp' b
       case op of
         Plus
-          | ty == int64 -> (int64, ) <$> add ra rb
-          | ty == IR.DoubleType -> (IR.DoubleType, ) <$> fadd ra rb
+          | ty == int64Type -> (int64Type, ) <$> add ra rb
+          | ty == doubleType -> (doubleType, ) <$> fadd ra rb
           | otherwise -> error "type error"
         Minus
-          | ty == int64 -> (int64, ) <$> sub ra rb
-          | ty == IR.DoubleType -> (IR.DoubleType, ) <$> fsub ra rb
+          | ty == int64Type -> (int64Type, ) <$> sub ra rb
+          | ty == doubleType -> (doubleType, ) <$> fsub ra rb
           | otherwise -> error "minus"
     gmul a op b = do
       (ty, ra) <- genExp a
       rb <- genExp' b
       case op of
         Times
-          | ty == int64 -> (int64, ) <$> mul ra rb
-          | ty == IR.DoubleType -> (IR.DoubleType, ) <$> fmul ra rb
+          | ty == int64Type -> (int64Type, ) <$> mul ra rb
+          | ty == doubleType -> (doubleType, ) <$> fmul ra rb
           | otherwise -> error "times"
         Div
-          | ty == int64 -> (int64, ) <$> sdiv ra rb
-          | ty == IR.DoubleType -> (IR.DoubleType, ) <$> fdiv ra rb
+          | ty == int64Type -> (int64Type, ) <$> sdiv ra rb
+          | ty == doubleType -> (doubleType, ) <$> fdiv ra rb
           | otherwise -> error "div"
         Mod
-          | ty == int64 -> (int64, ) <$> srem ra rb
+          | ty == int64Type -> (int64Type, ) <$> srem ra rb
           | otherwise -> error "mod"
     glorand isAnd a b = do
       lop2 <- label' "op2"
@@ -276,16 +276,15 @@ genExp e = case e of
       lop2end <- getCurrentLabel
       br lend
       startBlock lend
-      res <- phi bool (ra, lop1) (rb, lop2end)
-      return (bool, res)
-    gstr str = getStringPtr str
+      res <- phi boolType (ra, lop1) (rb, lop2end)
+      return (boolType, res)
     gapp :: String -> [Expr] -> m (IR.Type, IR.Value)
     gapp fun args = do
       rargs <- mapM genExp args
       retty <- lookupRetType fun
-      case retty of
-        IR.VoidType -> error "void expression"
-        _           -> (retty, ) <$> call retty fun rargs
+      if
+        | retty == voidType -> error "void expression"
+        | otherwise         -> (retty, ) <$> call retty fun rargs
     mapRelOp :: RelOp -> IR.Type -> Either IR.IComparison IR.FComparison
     mapRelOp rel ty = case rel of
       LTH -> sel (IR.SLT, IR.OLT)

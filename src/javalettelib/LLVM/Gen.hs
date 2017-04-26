@@ -18,10 +18,12 @@ module LLVM.Gen (
   , lookupRetType
   , defineStrings
   -- * Types
-  , int64
-  , char
-  , string
-  , bool
+  , voidType
+  , int64Type
+  , doubleType
+  , charType
+  , stringType
+  , boolType
   -- * Blocks
   , startBlock
   , closeCurrentBlock
@@ -139,13 +141,13 @@ defineStrings strs = do
   where
     assocs = [ (str, (arrTy (length str + 1), var))
              | (str, var) <- zip strs vars, let str0 = endnull str]
-    arrTy len = Array len char
+    arrTy len = Array len charType
     vars = [ GVar $ "glob_str_" ++  show i | i <- [0..]]
 
 getStringPtr :: (MonadState CS m, MonadReader GlobalEnv m) => String -> m (Type, Value)
 getStringPtr str = do
   (arrTy, var) <- fromJust . Map.lookup str <$> asks _strTable
-  (string, ) <$> getelementptr arrTy var 0 0
+  (stringType, ) <$> getelementptr arrTy var 0 0
 
 
 iniState :: CS
@@ -207,13 +209,12 @@ closeBlock :: MonadState CS m => Terminator -> Label -> m ()
 closeBlock term l = do
   b <- getBlock l
   let b'
-        | Just _ <- _terminator b = b --  error $ "already closed: " ++ show b
+        | Just _ <- _terminator b = b
         | otherwise = b {_terminator = Just term}
   setBlock b' l
 
 buildBlock :: (Label, BlockBuilder) -> BasicBlock
 buildBlock (l, b@BlockBuilder{..})
-  -- | [] <- _instructions = error "block with no instructions" -- NOTE: the terminator is an instruction
   | Nothing <- _terminator = error $ "block not closed: " ++ show b
   | Just t <- _terminator = BasicBlock l (reverse _instructions) t
 
@@ -287,17 +288,23 @@ unassign (NoAssigned a) = a
 emitVoid :: MonadState CS m => Instruction -> m ()
 emitVoid = emit . NoAssigned
 
-int64 :: Type
-int64 = IntegerType 64
+voidType :: Type
+voidType = VoidType
 
-char :: Type
-char = IntegerType 8
+int64Type :: Type
+int64Type = IntegerType 64
 
-string :: Type
-string = Pointer char
+charType :: Type
+charType = IntegerType 8
 
-bool :: Type
-bool = IntegerType 1
+doubleType :: Type
+doubleType = DoubleType
+
+stringType :: Type
+stringType = Pointer charType
+
+boolType :: Type
+boolType = IntegerType 1
 
 fadd :: MonadState CS m => Value -> Value -> m Value
 fadd a b = res (FAdd DoubleType a b)
@@ -306,25 +313,25 @@ fsub :: MonadState CS m => Value -> Value -> m Value
 fsub a b = res (FSub DoubleType a b)
 
 add :: MonadState CS m => Value -> Value -> m Value
-add a b = res (Add int64 a b)
+add a b = res (Add int64Type a b)
 
 sub :: MonadState CS m => Value -> Value -> m Value
-sub a b = res (Sub int64 a b)
+sub a b = res (Sub int64Type a b)
 
 mul :: MonadState CS m => Value -> Value -> m Value
-mul a b = res (Mul int64 a b)
+mul a b = res (Mul int64Type a b)
 
 fmul :: MonadState CS m => Value -> Value -> m Value
 fmul a b = res (FMul DoubleType a b)
 
 sdiv :: MonadState CS m => Value -> Value -> m Value
-sdiv a b = res (SDiv int64 a b)
+sdiv a b = res (SDiv int64Type a b)
 
 fdiv :: MonadState CS m => Value -> Value -> m Value
 fdiv a b = res (FDiv DoubleType a b)
 
 srem :: MonadState CS m => Value -> Value -> m Value
-srem a b = res (SRem int64 a b)
+srem a b = res (SRem int64Type a b)
 
 land :: MonadState CS m => Type -> Value -> Value -> m Value
 land t a b = res (And t a b)
@@ -360,7 +367,7 @@ retVoid :: MonadState CS m => m ()
 retVoid = closeCurrentBlock RetVoid
 
 select :: MonadState CS m => Value -> (Type, Value) -> (Type, Value) -> m Value
-select c (t1, v1) (t2, v2) = res (Select bool c t1 v1 t2 v2)
+select c (t1, v1) (t2, v2) = res (Select boolType c t1 v1 t2 v2)
 
 phi t (v1, l1) (v2, l2) = res (Phi t [(v1, l1), (v2, l2)])
 
