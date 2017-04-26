@@ -26,7 +26,7 @@ codeGen p@(Prog ds) = execLS $ do
     externals
     mapM_ genTopDef ds
   where
-    -- glenv :: GlobalEnv
+    glenv :: Map.Map String (IR.Type, IR.Value) -> GlobalEnv
     glenv = mkGEnv funTable
       where
         funTable = Map.union importedFuns (Map.fromList (map funSig ds))
@@ -46,6 +46,8 @@ codeGen p@(Prog ds) = execLS $ do
       , ("readDouble", (doubleType, []))
       ]
 
+-- | Collects all string literals in a program. String literals can only appear
+-- in printString(str).
 collectStrings :: Program -> [String]
 collectStrings (Prog ds) = concatMap godef ds
   where
@@ -76,7 +78,7 @@ genTopDef (FnDef (mapType -> t) (Ident fun) args (Block body)) = do
       argptrs <- replicateM (length args) label
       zipWithM_ bindArgu args argptrs
       genStmts body
-      when (t == voidType) mayRetVoid
+      when (t == voidType) retVoid
       return $ zip argtypes argptrs
 
 genStmts :: forall m. (MonadReader GlobalEnv m, MonadState CS m) => [Stmt] -> m ()
@@ -107,11 +109,13 @@ genStmts (s:ss) = case s of
     initItem (mapType -> t) i = case i of
       NoInit (Ident var) -> do
         void $ declareVar t var
-        if
-          | t == int64Type -> genStmts [Ass (Ident var) (ELitInt 0)]
-          | t == doubleType -> genStmts [Ass (Ident var) (ELitDouble 0)]
-          | t == boolType -> genStmts [Ass (Ident var) ELitFalse]
-          | otherwise -> return ()
+        initVar t var
+          where
+            initVar t var
+              | t == int64Type = genStmts [Ass (Ident var) (ELitInt 0)]
+              | t == doubleType = genStmts [Ass (Ident var) (ELitDouble 0)]
+              | t == boolType = genStmts [Ass (Ident var) ELitFalse]
+              | otherwise = return ()
       Init (Ident var) e -> do
         vexp <- genExp' e
         void $ declareVar t var
@@ -176,6 +180,7 @@ genStmts (s:ss) = case s of
       where sc = staticEvalBool c
             rets = reachRet (While c s)
 
+
 mapType :: Type -> IR.Type
 mapType t = case t of
   Int    -> int64Type
@@ -183,7 +188,6 @@ mapType t = case t of
   Void   -> voidType
   Bool   -> boolType
   String -> stringType
-  -- _      -> error "mapType"
 
 genVoidExp :: forall m. (MonadReader GlobalEnv m, MonadState CS m) => Expr -> m ()
 genVoidExp e = case e of
@@ -198,7 +202,7 @@ genVoidExp e = case e of
       rargs <- mapM genExp args
       callVoid fun rargs
 
-genExp' :: forall m. (MonadReader GlobalEnv m, MonadState CS m) => Expr -> m IR.Value
+genExp' :: (MonadReader GlobalEnv m, MonadState CS m) => Expr -> m IR.Value
 genExp' e = snd <$> genExp e
 
 genExp :: forall m. (MonadReader GlobalEnv m, MonadState CS m) => Expr -> m (IR.Type, IR.Value)
@@ -276,7 +280,7 @@ genExp e = case e of
       lop2end <- getCurrentLabel
       br lend
       startBlock lend
-      res <- phi boolType (ra, lop1) (rb, lop2end)
+      res <- phi boolType [(ra, lop1), (rb, lop2end)]
       return (boolType, res)
     gapp :: String -> [Expr] -> m (IR.Type, IR.Value)
     gapp fun args = do

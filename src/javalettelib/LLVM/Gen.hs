@@ -27,7 +27,6 @@ module LLVM.Gen (
   -- * Blocks
   , startBlock
   , closeCurrentBlock
-  , mayRetVoid
   , getCurrentLabel
   -- * Variables
   , withScope
@@ -369,7 +368,8 @@ retVoid = closeCurrentBlock RetVoid
 select :: MonadState CS m => Value -> (Type, Value) -> (Type, Value) -> m Value
 select c (t1, v1) (t2, v2) = res (Select boolType c t1 v1 t2 v2)
 
-phi t (v1, l1) (v2, l2) = res (Phi t [(v1, l1), (v2, l2)])
+phi :: MonadState CS m => Type -> [(Value, Label)] -> m Value
+phi t assocs = res (Phi t assocs)
 
 unreachable :: MonadState CS m => m ()
 unreachable = emitVoid Unreachable
@@ -386,14 +386,5 @@ newLocal = LVar <$> label
 res :: MonadState CS m => Instruction -> m Value
 res i = do
   r <- newLocal
-  res' i r
-
-res' :: MonadState CS m => Instruction -> Value -> m Value
-res' i r = do
   emit (r := i)
   return r
-
-mayRetVoid :: MonadState CS m => m ()
-mayRetVoid = do
-  t <- _terminator <$> withCurrent getBlock
-  when (isNothing t) (closeCurrentBlock RetVoid)
