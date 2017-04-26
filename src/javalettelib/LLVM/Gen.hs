@@ -1,7 +1,7 @@
-{-# LANGUAGE TupleSections #-}
 {-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE NamedFieldPuns   #-}
 {-# LANGUAGE RecordWildCards  #-}
+{-# LANGUAGE TupleSections    #-}
 module LLVM.Gen (
   -- * Monads
   execCS
@@ -26,6 +26,7 @@ module LLVM.Gen (
   , startBlock
   , closeCurrentBlock
   , mayRetVoid
+  , getCurrentLabel
   -- * Variables
   , withScope
   , declareVar
@@ -58,6 +59,8 @@ module LLVM.Gen (
   , br
   , brCond
   -- * Others
+  , select
+  , phi
   , unreachable
   , getStringPtr
   , getelementptr
@@ -84,16 +87,16 @@ data BlockBuilder = BlockBuilder {
   deriving (Show)
 
 data CS = CS {
-  _labels         :: [Label]
-  , _blockTable   :: Map Label BlockBuilder
-  , _currentBlock :: Label
-  , _nextBlockId  :: Int
-  , _varTable     :: [Map String (Type, Value)]
+  _labels              :: [Label]
+  , _blockTable        :: Map Label BlockBuilder
+  , _currentBlockLabel :: Label
+  , _nextBlockId       :: Int
+  , _varTable          :: [Map String (Type, Value)]
   }
 
 data GlobalEnv = GEnv {
-  _funTable :: Map String (Type, [Type])
-  , _strTable     :: Map String (Type, Value)
+  _funTable   :: Map String (Type, [Type])
+  , _strTable :: Map String (Type, Value)
   }
 
 mkGEnv :: Map String (Type, [Type]) -> Map String (Type, Value) -> GlobalEnv
@@ -149,7 +152,7 @@ iniState :: CS
 iniState = CS {
   _labels = enumWords ['a'..'z']
   , _blockTable = Map.singleton entryLabel (BlockBuilder 0 [] Nothing)
-  , _currentBlock = entryLabel
+  , _currentBlockLabel = entryLabel
   , _nextBlockId = 1
   , _varTable = [mempty]
   }
@@ -183,10 +186,13 @@ startBlock l = do
   setCurrentBlock l
 
 setCurrentBlock :: MonadState CS m => Label -> m ()
-setCurrentBlock l = modify $ \cs -> cs {_currentBlock = l}
+setCurrentBlock l = modify $ \cs -> cs {_currentBlockLabel = l}
 
 getBlock :: MonadState CS m => Label -> m BlockBuilder
 getBlock l = fromJust . Map.lookup l <$> gets _blockTable
+
+getCurrentLabel :: MonadState CS m => m Label
+getCurrentLabel = withCurrent return
 
 setBlock :: MonadState CS m => BlockBuilder -> Label -> m ()
 setBlock b l = modify $ \cs -> cs {_blockTable = Map.insert l b (_blockTable cs)}
@@ -195,7 +201,7 @@ modifyBlock :: MonadState CS m => (BlockBuilder -> BlockBuilder) -> Label -> m (
 modifyBlock f l = modify $ \cs -> cs {_blockTable = Map.adjust f l (_blockTable cs)}
 
 withCurrent :: MonadState CS m => (Label -> m a) -> m a
-withCurrent = (gets _currentBlock >>=)
+withCurrent = (gets _currentBlockLabel >>=)
 
 closeBlock :: MonadState CS m => Terminator -> Label -> m ()
 closeBlock term l = do
@@ -269,7 +275,14 @@ loadVar var = do
 
 emit :: MonadState CS m => Assigned Instruction -> m ()
 emit i = withCurrent (modifyBlock appendInstr)
-  where appendInstr (BlockBuilder ix is t) = BlockBuilder ix (i:is) t
+  where
+    appendInstr (BlockBuilder ix is t)
+      | Phi{} <- fromAssigned i, not (null is) = error "phi must be the first in a block"
+      | otherwise = BlockBuilder ix (i:is) t
+
+fromAssigned :: Assigned a -> a
+fromAssigned (_ := a) = a
+fromAssigned (NoAssigned a) = a
 
 emitVoid :: MonadState CS m => Instruction -> m ()
 emitVoid = emit . NoAssigned
@@ -346,6 +359,11 @@ ret ty val = closeCurrentBlock (Ret ty val)
 retVoid :: MonadState CS m => m ()
 retVoid = closeCurrentBlock RetVoid
 
+select :: MonadState CS m => Value -> (Type, Value) -> (Type, Value) -> m Value
+select c (t1, v1) (t2, v2) = res (Select bool c t1 v1 t2 v2)
+
+phi t (v1, l1) (v2, l2) = res (Phi t [(v1, l1), (v2, l2)])
+
 unreachable :: MonadState CS m => m ()
 unreachable = emitVoid Unreachable
 
@@ -358,12 +376,13 @@ verbatim = emitVoid . Verbatim
 newLocal :: MonadState CS m => m Value
 newLocal = LVar <$> label
 
-newGlobal :: MonadState CS m => m Value
-newGlobal = GVar <$> label
-
 res :: MonadState CS m => Instruction -> m Value
 res i = do
   r <- newLocal
+  res' i r
+
+res' :: MonadState CS m => Instruction -> Value -> m Value
+res' i r = do
   emit (r := i)
   return r
 

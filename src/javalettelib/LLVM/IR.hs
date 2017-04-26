@@ -60,6 +60,8 @@ data Instruction =
   | Xor Type Value Value
   | Getelementptr Type Value Int Int
   | InternalConstant Type Value
+  | Select Type Value Type Value Type Value
+  | Phi Type [(Value, Label)]
   | Unreachable
   -- DEBUG
   | Verbatim String
@@ -103,15 +105,20 @@ ppTopDef td = case td of
     ppBlock (BasicBlock l body term) = unlines
       [ppLabel l, inden 2 $ ppBody body, inden 2 $ ppTerm term]
     ppTerm t = case t of
-      Br l -> unwords ["br", ppLabelRef l]
+      Br l -> unwords ["br", ppTypeLabelRef l]
       BrCond c l1 l2 -> unwords
-        ["br", "i1", ppValue c, ",", ppLabelRef l1, ",", ppLabelRef l2]
+        ["br", "i1", ppValue c, ",", ppTypeLabelRef l1, ",", ppTypeLabelRef l2]
       RetVoid -> "ret void"
       Ret t v -> unwords ["ret", ppType t, ppValue v]
     ppLabel l = l ++ ":"
-    ppLabelRef l = unwords ["label", '%':l]
     ppBody body = unlines (map (ppAssigned ppInstruction) body)
     ppHeader decl ty fun args = unwords [decl, ppType ty, '@':fun, ppArgumentsParens args]
+
+ppTypeLabelRef :: Label -> String
+ppTypeLabelRef l = unwords ["label", ppLabelRef l]
+
+ppLabelRef :: Label -> String
+ppLabelRef l = '%':l
 
 endnull :: String -> String
 endnull = (++"\\00")
@@ -173,6 +180,12 @@ ppInstruction i = case i of
     "getelementptr", ppType ty, ",", ppTypeValue (Pointer ty, ptr), ","
     , ppTypeValue (int32, IntLit ix1), ",", ppTypeValue (int32, IntLit ix2)]
   InternalConstant t v -> unwords ["internal", "constant", ppTypeValue (t, v)]
+  Select tc c t1 v1 t2 v2 -> unwords ["select", ppTypeValue (tc, c), ",",
+                                     ppTypeValue (t1, v1), ",", ppTypeValue (t2, v2)]
+  Phi t items -> unwords ["phi", ppType t, ppitems items]
+    where
+      ppitems = commaSep . map ppitem
+      ppitem (val, lab) = unwords ["[", ppValue val, ",", ppLabelRef lab, "]"]
   Verbatim v -> v
   where
     int32 = IntegerType 32

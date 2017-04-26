@@ -22,7 +22,7 @@ import qualified LLVM.IR                        as IR
 codeGen :: Program -> IR.Module
 codeGen p@(Prog ds) = execLS $ do
   strTable <- defineStrings globalStrings
-  (`runReaderT` (glenv strTable)) $ do
+  (`runReaderT` glenv strTable) $ do
     externals
     mapM_ genTopDef ds
   where
@@ -182,7 +182,8 @@ mapType t = case t of
   Double -> IR.DoubleType
   Void   -> IR.VoidType
   Bool   -> bool
-  _      -> error "mapType"
+  String -> string
+  -- _      -> error "mapType"
 
 genVoidExp :: forall m. (MonadReader GlobalEnv m, MonadState CS m) => Expr -> m ()
 genVoidExp e = case e of
@@ -213,8 +214,8 @@ genExp e = case e of
   Not a                 -> gnot a
   ERel a rel b          -> grel a rel b
   EMul a op b           -> gmul a op b
-  EAnd a b              -> gand a b
-  EOr a b               -> gor a b
+  EAnd a b              -> glorand True a b
+  EOr a b               -> glorand False a b
   EString str           -> gstr str
   where
     grel a rel b = do
@@ -262,14 +263,21 @@ genExp e = case e of
         Mod
           | ty == int64 -> (int64, ) <$> srem ra rb
           | otherwise -> error "mod"
-    gor a b = do -- TODO: lazy or
+    glorand isAnd a b = do
+      lop2 <- label' "op2"
+      lend <- label' "endAndOr"
       ra <- genExp' a
+      lop1 <- getCurrentLabel
+      if isAnd
+        then brCond ra lop2 lend
+        else brCond ra lend lop2
+      startBlock lop2
       rb <- genExp' b
-      (bool, ) <$> lor bool ra rb
-    gand a b = do -- TODO: lazy and
-      ra <- genExp' a
-      rb <- genExp' b
-      (bool, ) <$> land bool ra rb
+      lop2end <- getCurrentLabel
+      br lend
+      startBlock lend
+      res <- phi bool (ra, lop1) (rb, lop2end)
+      return (bool, res)
     gstr str = getStringPtr str
     gapp :: String -> [Expr] -> m (IR.Type, IR.Value)
     gapp fun args = do
