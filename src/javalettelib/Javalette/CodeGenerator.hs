@@ -113,8 +113,8 @@ genStmts (s:ss) = case s of
           | t == bool -> genStmts [Ass (Ident var) ELitFalse]
           | otherwise -> return ()
       Init (Ident var) e -> do
-        void $ declareVar t var
         vexp <- genExp' e
+        void $ declareVar t var
         storeToVar var vexp
     gdecl ty = mapM_ (initItem ty)
     gret e = do
