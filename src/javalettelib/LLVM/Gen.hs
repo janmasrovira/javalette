@@ -1,3 +1,4 @@
+{-# LANGUAGE TupleSections #-}
 {-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE NamedFieldPuns   #-}
 {-# LANGUAGE RecordWildCards  #-}
@@ -12,12 +13,15 @@ module LLVM.Gen (
   -- * Top definitions
   , declare
   , define
+  , internalGlobalConstant
   , lookupFun
   , lookupRetType
+  , defineStrings
   -- * Types
   , int64
-  , bool
+  , char
   , string
+  , bool
   -- * Blocks
   , startBlock
   , closeCurrentBlock
@@ -55,6 +59,8 @@ module LLVM.Gen (
   , brCond
   -- * Others
   , unreachable
+  , getStringPtr
+  , getelementptr
   -- * Debug
   , verbatim
   ) where
@@ -87,9 +93,10 @@ data CS = CS {
 
 data GlobalEnv = GEnv {
   _funTable :: Map String (Type, [Type])
+  , _strTable     :: Map String (Type, Value)
   }
 
-mkGEnv :: Map String (Type, [Type]) -> GlobalEnv
+mkGEnv :: Map String (Type, [Type]) -> Map String (Type, Value) -> GlobalEnv
 mkGEnv = GEnv
 
 lookupFun :: MonadReader GlobalEnv m => String -> m (Type, [Type])
@@ -106,6 +113,9 @@ declare t fun args = tell1 (DeclareDef t fun args)
 define :: MonadWriter [TopDef] m => Type -> String -> [Argument] -> [BasicBlock] -> m ()
 define t fun args b = tell1 (DefineDef t fun args b)
 
+internalGlobalConstant :: MonadWriter [TopDef] m => Value -> Type -> Value -> m ()
+internalGlobalConstant var ty const = tell1 (DefineGlobal $ var := InternalConstant ty const)
+
 execLS :: Writer [TopDef] a -> Module
 execLS = Module . execWriter
 
@@ -113,11 +123,25 @@ emptyBlockBuilder :: Int -> BlockBuilder
 emptyBlockBuilder idb = BlockBuilder idb [] Nothing
 
 execCS :: State CS a -> [BasicBlock]
-execCS = map buildBlock . sortOn (_id . snd) . Map.assocs . _blockTable . (`execState`iniState)
+execCS = snd . runCS
 
 runCS :: State CS a -> (a, [BasicBlock])
 runCS = second (map buildBlock . sortOn (_id . snd) . Map.assocs . _blockTable) . (`runState`iniState)
 
+defineStrings :: MonadWriter [TopDef] m => [String] -> m (Map String (Type, Value))
+defineStrings strs = do
+  sequence_ [ internalGlobalConstant var ty (StringLit str)
+            | (str, (ty, var)) <- assocs ]
+  return (Map.fromList assocs)
+  where
+    assocs = [ (str, (arrTy str, var)) | (str, var) <- zip strs vars ]
+    arrTy str = Array (length str) char
+    vars = [ GVar $ "glob_str_" ++  show i | i <- [0..]]
+
+getStringPtr :: (MonadState CS m, MonadReader GlobalEnv m) => String -> m (Type, Value)
+getStringPtr str = do
+  (arrTy, var) <- fromJust . Map.lookup str <$> asks _strTable
+  (string, ) <$> getelementptr arrTy var 0 0
 
 
 iniState :: CS
@@ -252,8 +276,11 @@ emitVoid = emit . NoAssigned
 int64 :: Type
 int64 = IntegerType 64
 
+char :: Type
+char = IntegerType 8
+
 string :: Type
-string = undefined
+string = Pointer char
 
 bool :: Type
 bool = IntegerType 1
@@ -321,11 +348,17 @@ retVoid = closeCurrentBlock RetVoid
 unreachable :: MonadState CS m => m ()
 unreachable = emitVoid Unreachable
 
+getelementptr :: MonadState CS m => Type -> Value -> Int -> Int -> m Value
+getelementptr ty ptr ix1 ix2 = res (Getelementptr ty ptr ix1 ix2)
+
 verbatim :: MonadState CS m => String -> m ()
 verbatim = emitVoid . Verbatim
 
 newLocal :: MonadState CS m => m Value
 newLocal = LVar <$> label
+
+newGlobal :: MonadState CS m => m Value
+newGlobal = GVar <$> label
 
 res :: MonadState CS m => Instruction -> m Value
 res i = do

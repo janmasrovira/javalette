@@ -7,6 +7,7 @@ data Type =
   | VoidType
   | DoubleType
   | Pointer Type
+  | Array Int Type
   deriving (Eq, Show)
 
 data Value =
@@ -14,6 +15,7 @@ data Value =
   | GVar String
   | IntLit Int
   | DoubleLit Double
+  | StringLit String
   deriving (Show)
 
 type Label = String
@@ -26,7 +28,7 @@ data BasicBlock =
 data TopDef =
   DefineDef Type String [Argument] [BasicBlock]
   | DeclareDef Type String [Argument]
-  -- | DefineGlobal Type
+  | DefineGlobal (Assigned Instruction)
   deriving (Show)
 
 newtype Module = Module [TopDef]
@@ -56,6 +58,8 @@ data Instruction =
   | And Type Value Value
   | Or Type Value Value
   | Xor Type Value Value
+  | Getelementptr Type Value Int Int
+  | InternalConstant Type Value
   | Unreachable
   -- DEBUG
   | Verbatim String
@@ -93,6 +97,7 @@ ppTopDef :: TopDef -> String
 ppTopDef td = case td of
   DeclareDef ty fun args -> ppHeader "declare" ty fun args
   DefineDef ty fun args blocks -> unlines [ppHeader "define" ty fun args, ppBlocks blocks]
+  DefineGlobal def -> ppAssigned ppInstruction def
   where
     ppBlocks = unlines . (\x -> ["{"] ++ x ++ ["}"]) . map ppBlock
     ppBlock (BasicBlock l body term) = unlines
@@ -119,10 +124,11 @@ ppArgumentsParens = parens . ppArguments
 
 ppValue :: Value -> String
 ppValue v = case v of
-  IntLit i    -> show i
-  LVar x      -> '%':x
-  GVar x      -> '@':x
-  DoubleLit d -> show d
+  IntLit i      -> show i
+  LVar x        -> '%':x
+  GVar x        -> '@':x
+  DoubleLit d   -> show d
+  StringLit str -> 'c':show str
 
 ppType :: Type -> String
 ppType t = case t of
@@ -130,6 +136,7 @@ ppType t = case t of
   IntegerType n -> "i" ++ show n
   DoubleType    -> "double"
   Pointer t'    -> ppType t' ++ "*"
+  Array k e     -> "[" ++ show k ++ " x " ++ ppType e ++ "]"
 
 ppAssigned :: (a -> String) -> Assigned a -> String
 ppAssigned pp a = case a of
@@ -159,8 +166,13 @@ ppInstruction i = case i of
   Call t fun args -> unwords ["call", ppType t, ppValue (GVar fun),
                               parens (commaSep (map ppTypeValue args))]
   Unreachable -> "unreachable"
+  Getelementptr ty ptr ix1 ix2 -> unwords [
+    "getelementptr", ppType ty, ",", ppTypeValue (Pointer ty, ptr), ","
+    , ppTypeValue (int32, IntLit ix1), ",", ppTypeValue (int32, IntLit ix2)]
+  InternalConstant t v -> unwords ["internal", "constant", ppTypeValue (t, v)]
   Verbatim v -> v
   where
+    int32 = IntegerType 32
     binop op t a b = unwords [op, ppType t, ppValue a, ",", ppValue b]
 
 ppTypeValue :: (Type, Value) -> String

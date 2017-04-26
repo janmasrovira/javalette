@@ -8,37 +8,56 @@ module Javalette.CodeGenerator (codeGen) where
 import           Control.Monad.Reader
 import           Control.Monad.State
 import           Control.Monad.Writer
+import           Data.Bifunctor
 import qualified Data.Map                       as Map
 
 import           Extra
 import           Javalette.Grammar.AbsJavalette
-import           Javalette.TypeChecker          (staticEvalBool, reachRet)
+import           Javalette.TypeChecker          (reachRet, staticEvalBool)
 import           LLVM.Gen                       as IR
 import qualified LLVM.IR                        as IR
 
 
 codeGen :: Program -> IR.Module
-codeGen (Prog ds) = execLS $ (`runReaderT` glenv) $ do
-  externals
-  mapM_ genTopDef ds
+codeGen p@(Prog ds) = execLS $ do
+  strTable <- defineStrings globalStrings
+  (`runReaderT` (glenv strTable)) $ do
+    externals
+    mapM_ genTopDef ds
   where
-    glenv :: GlobalEnv
-    glenv = mkGEnv (Map.union importedFuns (Map.fromList (map funSig ds)))
+    -- glenv :: GlobalEnv
+    glenv = mkGEnv funTable
       where
+        funTable = Map.union importedFuns (Map.fromList (map funSig ds))
         funSig (FnDef (mapType -> t) (Ident fun) (map getArgType -> tys) _) =
           (fun, (t, tys))
         getArgType (Argument ty _) = mapType ty
     externals = sequence_ [
-      declare IR.VoidType "printInt" [(int64, "n")]
-      , declare int64 "readInt" []
-      ]
-    importedFuns = Map.fromList [
-      ("printInt", (IR.VoidType, [int64]))
-      , ("printDouble", (IR.VoidType, [IR.DoubleType]))
-      , ("printString", (IR.VoidType, [string]))
+      declare retty fun args | (fun, (retty, args)) <- funSigs]
+    globalStrings = collectStrings p
+    importedFuns = Map.fromList (map (second (second (map fst))) funSigs)
+    funSigs = [
+      ("printInt", (IR.VoidType, [(int64, "n")]))
+      , ("printDouble", (IR.VoidType, [(IR.DoubleType, "d")]))
+      , ("printString", (IR.VoidType, [(string, "ptr")]))
       , ("readInt", (int64, []))
       , ("readDouble", (IR.DoubleType, []))
       ]
+
+collectStrings :: Program -> [String]
+collectStrings (Prog ds) = concatMap godef ds
+  where
+    godef (FnDef _ _ _ (Block s)) = concatMap gostm s
+    gostm s = case s of
+      BStmt (Block ss) -> concatMap gostm ss
+      Cond _ s         -> gostm s
+      CondElse _ a b   -> concatMap gostm [a, b]
+      While _ s        -> gostm s
+      SExp e           -> goexp e
+      _                -> []
+    goexp e = case e of
+      EApp _ [EString s] -> [s]
+      _                  -> []
 
 genTopDef :: (MonadReader GlobalEnv m, MonadWriter [IR.TopDef] m) => TopDef -> m ()
 genTopDef (FnDef (mapType -> t) (Ident fun) args (Block body)) = do
@@ -163,15 +182,15 @@ genVoidExp e = case e of
     retty <- lookupRetType fun
     if retty == IR.VoidType
       then gvoidapp fun args
-      else void $ genExp e
-  _ -> void $ genExp e
+      else void (genExp e)
+  _ -> void (genExp e)
   where
     gvoidapp fun args = do
       rargs <- mapM genExp args
       callVoid fun rargs
 
 genExp' :: forall m. (MonadReader GlobalEnv m, MonadState CS m) => Expr -> m IR.Value
-genExp' e = genExp' e
+genExp' e = snd <$> genExp e
 
 genExp :: forall m. (MonadReader GlobalEnv m, MonadState CS m) => Expr -> m (IR.Type, IR.Value)
 genExp e = case e of
@@ -188,7 +207,7 @@ genExp e = case e of
   EMul a op b           -> gmul a op b
   EAnd a b              -> gand a b
   EOr a b               -> gor a b
-  _                     -> undefined
+  EString str           -> gstr str
   where
     grel a rel b = do
       (ty, ra) <- genExp a
@@ -216,7 +235,7 @@ genExp e = case e of
         Minus
           | ty == int64 -> (int64, ) <$> sub ra rb
           | ty == IR.DoubleType -> (IR.DoubleType, ) <$> fsub ra rb
-          | otherwise -> undefined
+          | otherwise -> error "minus"
     gmul a op b = do
       (ty, ra) <- genExp a
       rb <- genExp' b
@@ -240,6 +259,7 @@ genExp e = case e of
       ra <- genExp' a
       rb <- genExp' b
       (bool, ) <$> land bool ra rb
+    gstr str = getStringPtr str
     gapp :: String -> [Expr] -> m (IR.Type, IR.Value)
     gapp fun args = do
       rargs <- mapM genExp args
