@@ -5,7 +5,7 @@ void printInt(int x) {
 }
 
 void printDouble(double d) {
-  printf("%lf\n", d);
+  printf("%.1lf\n", d);
 }
 
 void printString(char* str) {
