@@ -74,10 +74,10 @@ genTopDef (FnDef (mapType -> t) (Ident fun) args (Block body)) = do
       return (ty, ptr)
     gbody env = runCS $ (`runReaderT` env) $ do
       argptrs <- replicateM (length args) label
-      rargs <- zipWithM bindArgu args argptrs
+      zipWithM_ bindArgu args argptrs
       genStmts body
       when (t == IR.VoidType) mayRetVoid
-      return $ zip argtypes (argptrs)
+      return $ zip argtypes argptrs
 
 genStmts :: forall m. (MonadReader GlobalEnv m, MonadState CS m) => [Stmt] -> m ()
 genStmts [] = return ()
@@ -104,7 +104,7 @@ genStmts (s:ss) = case s of
       r <- add (one ty) val
       storeToVar var r
     initItem :: Type -> Item -> m ()
-    initItem tj@(mapType -> t) i = case i of
+    initItem (mapType -> t) i = case i of
       NoInit (Ident var) -> do
         void $ declareVar t var
         if
