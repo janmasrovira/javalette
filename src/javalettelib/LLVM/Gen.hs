@@ -287,10 +287,10 @@ bool :: Type
 bool = IntegerType 1
 
 fadd :: MonadState CS m => Value -> Value -> m Value
-fadd a b = res (FAdd int64 a b)
+fadd a b = res (FAdd DoubleType a b)
 
 fsub :: MonadState CS m => Value -> Value -> m Value
-fsub a b = res (FSub int64 a b)
+fsub a b = res (FSub DoubleType a b)
 
 add :: MonadState CS m => Value -> Value -> m Value
 add a b = res (Add int64 a b)

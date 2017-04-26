@@ -1,4 +1,5 @@
 {-# LANGUAGE FlexibleContexts    #-}
+{-# LANGUAGE MultiWayIf          #-}
 {-# LANGUAGE OverloadedStrings   #-}
 {-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE TupleSections       #-}
@@ -103,8 +104,14 @@ genStmts (s:ss) = case s of
       r <- add (one ty) val
       storeToVar var r
     initItem :: Type -> Item -> m ()
-    initItem (mapType -> t) i = case i of
-      NoInit (Ident var) -> void $ declareVar t var
+    initItem tj@(mapType -> t) i = case i of
+      NoInit (Ident var) -> do
+        void $ declareVar t var
+        if
+          | t == int64 -> genStmts [Ass (Ident var) (ELitInt 0)]
+          | t == IR.DoubleType -> genStmts [Ass (Ident var) (ELitDouble 0)]
+          | t == bool -> genStmts [Ass (Ident var) ELitFalse]
+          | otherwise -> return ()
       Init (Ident var) e -> do
         void $ declareVar t var
         vexp <- genExp' e
@@ -216,11 +223,14 @@ genExp e = case e of
       let icmp' r = icmp r ty ra rb
           fcmp' r = fcmp r ty ra rb
           irrel = mapRelOp rel ty
-      (ty, ) <$> either icmp' fcmp' irrel
+      (bool, ) <$> either icmp' fcmp' irrel
     gneg a = do
       (ty, re) <- genExp a
       let z = zero ty
-      (ty, ) <$> sub z re
+      if
+        | int64 == ty -> (ty, ) <$> sub z re
+        | IR.DoubleType == ty -> (ty, ) <$> fsub z re
+        | otherwise -> error "neg"
     zero ty =  numlit ty 0
     gnot a = do
       ra <- genExp' a
