@@ -51,3 +51,10 @@ inden k = unlines . map (replicate k ' ' ++) . lines
 
 indenLines :: Int -> [String] -> [String]
 indenLines k = map (replicate k ' ' ++)
+
+iteratek :: Int -> (a -> a) -> a -> a
+iteratek k f x0 = iterate f x0 !! k
+
+iteratekM :: Monad m => Int -> (a -> m a) -> a -> m a
+iteratekM 0 _ x0 = return x0
+iteratekM n f x0 = f x0 >>= iteratekM (n - 1) f

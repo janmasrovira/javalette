@@ -9,6 +9,7 @@ import           Control.Monad.Reader
 import           Control.Monad.State
 import           Data.Map                       (Map)
 import qualified Data.Map                       as Map
+import           Data.Maybe
 import           Extra
 import           Javalette.Grammar.AbsJavalette
 
@@ -23,6 +24,8 @@ data Error =
  | VoidRet
  | WrongArgs Ident [[Type]] [Type]
  | MissingReturn Ident
+ | ExpectedArray Expr
+ | GenericError String
  deriving (Show)
 
 type VarTable = [Map Ident Type]
@@ -66,11 +69,18 @@ errBadArgs fun expected given =
 errWrongType :: MonadError Error m => Type -> Expr -> Type -> m a
 errWrongType expected e found = throwError (WrongType expected e found)
 
+errNoArray :: MonadError Error m => Expr -> m a
+errNoArray = throwError . ExpectedArray
+
 errVoidRet :: MonadError Error m => m a
 errVoidRet = throwError VoidRet
 
 errMissingRet :: MonadError Error m => Ident -> m a
 errMissingRet = throwError . MissingReturn
+
+errGeneric :: MonadError Error m => String -> m a
+errGeneric = throwError . GenericError
+
 
 argType :: Arg -> Type
 argType (Argument t _) = t
@@ -173,7 +183,7 @@ checkStmt ret stmt = void $ go 0 stmt
                       addVar lvl var ty
         Ass var e -> do
           vl <- varLookup
-          ty <- lookupVarType vl var
+          ty <- lookupLhsType vl var
           chkExp e ty
         VReturn
           | ret == Void -> return ()
@@ -202,9 +212,7 @@ checkStmt ret stmt = void $ go 0 stmt
           vl <- varLookup
           ft <- ask
           return (Env ft vl)
-        checkCond e = do
-          vl <- varLookup
-          chkExp e Bool
+        checkCond e = chkExp e Bool
         chkExp e ty = do
           env <- getEnv
           runReaderT (checkExpr e ty) env
@@ -216,8 +224,8 @@ checkStmt ret stmt = void $ go 0 stmt
             Double -> ELitDouble 1
             Int    -> ELitInt 1
             _      -> error $ show typ ++ " is not a numeric type"
-        desugarIncr ty var = Ass var (EAdd (EVar var) Plus (oneOfType ty))
-        desugarDecr ty var = Ass var (EAdd (EVar var) Minus (oneOfType ty))
+        desugarIncr ty var = Ass (LhsIdent var) (EAdd (EVar var) Plus (oneOfType ty))
+        desugarDecr ty var = Ass (LhsIdent var) (EAdd (EVar var) Minus (oneOfType ty))
         go1 = withNewLevel . go (lvl + 1)
         gos1 = withNewLevel . mapM_ (go (lvl + 1))
         go0 = go lvl
@@ -238,6 +246,21 @@ checkExpr e expected = do
 -- | Lookup the type of a variable.
 lookupVarType :: MonadError Error m => VarLookup -> Ident -> m Type
 lookupVarType vl var = maybe (errVarNotDef var) return (vl var)
+
+lookupLhsType :: MonadError Error m => VarLookup -> Lhs -> m Type
+lookupLhsType vl lhs = case lhs of
+  LhsIdent var     -> lookupVarType vl var
+  LhsArray var ixs -> lookupIxArrayType vl var ixs
+
+lookupIxArrayType :: (MonadError Error m) => VarLookup -> Ident -> [a] -> m Type
+lookupIxArrayType vl var ixs = do
+  t <- lookupVarType vl var
+  let it = iteratekM (length ixs) unArrayType t
+  maybe (errGeneric "wrong too many indices") return it
+
+-- TODO: replace [a] for Int ??
+arrayElementType :: Type -> [a] -> Maybe Type
+arrayElementType tyarr ixs = iteratekM (length ixs) unArrayType tyarr
 
 -- | Infer the type of an expression.
 inferExpr :: forall m. (MonadReader Env m, MonadError Error m) => Expr -> m Type
@@ -266,6 +289,18 @@ inferExpr e' = case e' of
   ERel e1 rel e2 -> binRel (Ident (show rel)) e1 e2
   EAnd e1 e2 -> binBoolOp (Ident "(&&)") e1 e2
   EOr e1 e2 -> binBoolOp (Ident "(||)") e1 e2
+  ELength a -> do
+    ta <- inferExpr a
+    if isArrayType ta
+      then return Int
+      else errNoArray a
+  EArrInit t (map unArrayIx -> dims) -> do
+    when (isArrayType t) (errGeneric "expected non-array type")
+    when (any (<=0) dims) (errGeneric "dimensions must be positive")
+    return $ iteratek (length dims) Array t
+  EArrIx e (map unArrayIx -> ixs) -> do
+    te <- inferExpr e
+    maybe (errGeneric "too many indices") return (arrayElementType te ixs)
   where
     binBoolOp op e1 e2 = do
       t1 <- inferExpr e1
@@ -306,3 +341,13 @@ isOverloaded :: Either AddOp MulOp -> Bool
 isOverloaded x = case x of
   Right Mod -> False
   _         -> True
+
+isArrayType :: Type -> Bool
+isArrayType = isJust . unArrayType
+
+unArrayIx :: ArrayIx -> Integer
+unArrayIx (ArrIx i) = i
+
+unArrayType :: Type -> Maybe Type
+unArrayType (Array t) = Just t
+unArrayType _         = Nothing

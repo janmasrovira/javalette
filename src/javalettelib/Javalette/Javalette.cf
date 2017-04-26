@@ -30,7 +30,7 @@ Init.      Item ::= Ident "=" Expr ;
 
 separator nonempty Item "," ;
 
-Ass.       Stmt ::= Ident "=" Expr  ";" ;
+Ass.       Stmt ::= Lhs "=" Expr  ";" ;
 
 Incr.      Stmt ::= Ident "++"  ";" ;
 
@@ -48,6 +48,12 @@ While.     Stmt ::= "while" "(" Expr ")" Stmt ;
 
 SExp.      Stmt ::= Expr  ";" ;
 
+-- LHS -----------------------------------------------------
+
+LhsIdent. Lhs ::= Ident ;
+
+LhsArray. Lhs ::= Ident [ArrayIx] ;
+
 -- Types ---------------------------------------------------
 
 Int.       Type ::= "int" ;
@@ -60,25 +66,33 @@ Void.      Type ::= "void" ;
 
 String.    Type ::= "string" ;
 
+Array. Type ::= Type "[" "]" ;
+
 -- Expressions ---------------------------------------------
 
-EVar.      Expr6 ::= Ident ;
+EVar.      Expr7 ::= Ident ;
 
-ELitInt.   Expr6 ::= Integer ;
+ELitInt.   Expr7 ::= Integer ;
 
-ELitDouble.  Expr6 ::= Double;
+ELitDouble.  Expr7 ::= Double;
 
-ELitTrue.  Expr6 ::= "true" ;
+ELitTrue.  Expr7 ::= "true" ;
 
-ELitFalse. Expr6 ::= "false" ;
+ELitFalse. Expr7 ::= "false" ;
 
-EApp.      Expr6 ::= Ident "(" [Expr] ")" ;
+EApp.      Expr7 ::= Ident "(" [Expr] ")" ;
 
-EString.   Expr6 ::= String ;
+EString.   Expr7 ::= String ;
 
-Neg.       Expr5 ::= "-" Expr6 ;
+ELength.   Expr7 ::= Expr7 ".length" ;
 
-Not.       Expr5 ::= "!" Expr6 ;
+EArrIx.    Expr7 ::= Expr7 [ArrayIx] ;
+
+EArrInit. Expr7 ::= "new" Type [ArrayIx] ;
+
+Neg.       Expr5 ::= "-" Expr7 ;
+
+Not.       Expr5 ::= "!" Expr7 ;
 
 EMul.      Expr4 ::= Expr4 MulOp Expr5 ;
 
@@ -90,7 +104,7 @@ EAnd.      Expr1 ::= Expr2 "&&" Expr1 ;
 
 EOr.       Expr ::= Expr1 "||" Expr ;
 
-coercions  Expr 6 ;
+coercions  Expr 7 ;
 
 separator  Expr "," ;
 
@@ -117,6 +131,11 @@ GE.        RelOp ::= ">=" ;
 EQU.       RelOp ::= "==" ;
 
 NE.        RelOp ::= "!=" ;
+
+-- Arrays --------------------------------------------------
+ArrIx. ArrayIx ::= "[" Integer "]" ;
+
+separator nonempty ArrayIx "" ;
 
 -- comments ------------------------------------------------
 

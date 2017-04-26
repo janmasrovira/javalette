@@ -86,7 +86,8 @@ genStmts [] = return ()
 genStmts (s:ss) = case s of
   SExp e            -> genVoidExp e >> genStmts ss
   Decl ty items     -> gdecl ty items >> genStmts ss
-  Ass (Ident var) e -> gass var e >> genStmts ss
+  Ass (LhsIdent (Ident var)) e -> gass var e >> genStmts ss
+  Ass _ e -> undefined
   Return e          -> gret e
   Empty             -> return () >> genStmts ss
   BStmt (Block b)   -> withScope (genStmts b) >> genStmts ss
@@ -112,10 +113,11 @@ genStmts (s:ss) = case s of
         initVar t var
           where
             initVar t var
-              | t == int64Type = genStmts [Ass (Ident var) (ELitInt 0)]
-              | t == doubleType = genStmts [Ass (Ident var) (ELitDouble 0)]
-              | t == boolType = genStmts [Ass (Ident var) ELitFalse]
+              | t == int64Type = genStmts [ass (ELitInt 0)]
+              | t == doubleType = genStmts [ass (ELitDouble 0)]
+              | t == boolType = genStmts [ass ELitFalse]
               | otherwise = return ()
+              where ass = Ass (LhsIdent (Ident var))
       Init (Ident var) e -> do
         vexp <- genExp' e
         void $ declareVar t var
