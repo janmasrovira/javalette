@@ -277,12 +277,12 @@ emit :: MonadState CS m => Assigned Instruction -> m ()
 emit i = withCurrent (modifyBlock appendInstr)
   where
     appendInstr (BlockBuilder ix is t)
-      | Phi{} <- fromAssigned i, not (null is) = error "phi must be the first in a block"
+      | Phi{} <- unassign i, not (null is) = error "phi must be the first in a block"
       | otherwise = BlockBuilder ix (i:is) t
 
-fromAssigned :: Assigned a -> a
-fromAssigned (_ := a) = a
-fromAssigned (NoAssigned a) = a
+unassign :: Assigned a -> a
+unassign (_ := a) = a
+unassign (NoAssigned a) = a
 
 emitVoid :: MonadState CS m => Instruction -> m ()
 emitVoid = emit . NoAssigned
