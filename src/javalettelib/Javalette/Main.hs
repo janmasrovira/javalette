@@ -21,6 +21,7 @@ data CLIOpts = Opts {
   _srcPath    :: FilePath
   , _outName  :: Maybe String
   , _buildExe :: Bool
+  , _debug :: Bool
   }
 
 optsInfo :: Parser CLIOpts
@@ -33,6 +34,9 @@ optsInfo = Opts
   <*> switch (
     short 'x'
     <> help "Output executable file")
+  <*> switch (
+    short 'd'
+    <> help "Show debug messages")
 
 parOpts :: ParserInfo CLIOpts
 parOpts = info (optsInfo <**> helper)
@@ -56,7 +60,7 @@ main = do
   void $ except jvlErrorShow return (checkProgram prog)
   let llcode = ppModule (codeGen prog)
   writeFile llpath llcode
-  putStrLn llcode
+  when _debug (putStrLn llcode)
   hPutStr stderr $ unlines ["OK"]
   llvmCompileBc llpath bcpath
   when _buildExe (compileExe bcpath linkedbc exepath)

@@ -178,16 +178,16 @@ checkStmt ret stmt = void $ go stmt
                   case itm of
                     NoInit var -> addVar var ty
                     Init var e -> do
-                      chkExp e ty
+                      chkExp ty e
                       addVar var ty
         Ass var e -> do
           vl <- varLookup
           ty <- lookupLhsType vl var
-          chkExp e ty
+          chkExp ty e
         VReturn
           | ret == Void -> return ()
           | otherwise -> errVoidRet
-        Return e -> chkExp e ret
+        Return e -> chkExp ret e
         Cond c b -> do
           checkCond c
           go1 b
@@ -211,7 +211,7 @@ checkStmt ret stmt = void $ go stmt
           vl <- varLookup
           ft <- ask
           return (Env ft vl)
-        checkCond e = chkExp e Bool
+        checkCond = chkExp Bool
         chkExp e ty = do
           env <- getEnv
           runReaderT (checkExpr e ty) env
@@ -236,10 +236,10 @@ withNewLevel ma = pushLevel >> ma <* popLevel
     popLevel = modify tail
 
 -- | Checks that an expression is type-correct and it has the given type.
-checkExpr :: (MonadReader Env m, MonadError Error m) => Expr -> Type -> m ()
-checkExpr e expected = do
+checkExpr :: (MonadReader Env m, MonadError Error m) => Type -> Expr -> m ()
+checkExpr texpected e = do
   t <- inferExpr e
-  unless (t == expected) (errWrongType expected e t)
+  unless (t == texpected) (errWrongType texpected e t)
 
 -- | Lookup the type of a variable.
 lookupVarType :: MonadError Error m => VarLookup -> Ident -> m Type
@@ -292,13 +292,14 @@ inferExpr e' = case e' of
     if isArrayType ta
       then return Int
       else errNoArray a
-  EArrInit t (map unArrayIx -> dims) -> do
+  EArrInit t (map unArrayDim -> dims) -> do
     when (isArrayType t) (errGeneric "expected non-array type")
     when (any (<=0) dims) (errGeneric "dimensions must be positive")
     return $ iteratek (length dims) Array t
-  EArrIx e (map unArrayIx -> ixs) -> do
+  EArrIx e (map unArrayIx -> eixs) -> do
     te <- inferExpr e
-    maybe (errGeneric "too many indices") return (arrayElementType te ixs)
+    mapM_ (checkExpr Int) eixs
+    maybe (errGeneric "too many indices") return (arrayElementType te eixs)
   where
     binBoolOp op e1 e2 = do
       t1 <- inferExpr e1
@@ -343,8 +344,11 @@ isOverloaded x = case x of
 isArrayType :: Type -> Bool
 isArrayType = isJust . unArrayType
 
-unArrayIx :: ArrayIx -> Integer
-unArrayIx (ArrIx i) = i
+unArrayDim :: ArrayDim -> Int
+unArrayDim (ArrDim i) = fromInteger i
+
+unArrayIx :: ArrayIx -> Expr
+unArrayIx (ArrIx e) = e
 
 unArrayType :: Type -> Maybe Type
 unArrayType (Array t) = Just t

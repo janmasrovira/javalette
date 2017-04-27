@@ -20,7 +20,7 @@ $(jlc): $(gramDir)/ParJavalette.hs $(gramDir)/LexJavalette.hs $(hsFiles) $(rootD
 	stack install --local-bin-path=$(projRootDir)
 
 $(gramDir)/ParJavalette.y $(gramDir)/LexJavalette.x: $(jvlDir)/Javalette.cf
-	bnfc --haskell --ghc $(jvlDir)/Javalette.cf -p Javalette.Grammar -o $(srcDir)
+	bnfc --haskell --ghc $< -p Javalette.Grammar -o $(srcDir)
 	rm $(gramDir)/SkelJavalette.hs $(gramDir)/TestJavalette.hs $(gramDir)/DocJavalette.txt
 
 $(gramDir)/ParJavalette.hs: $(gramDir)/ParJavalette.y
@@ -40,12 +40,10 @@ $(docDir)/javalette.pdf: $(docDir)/javalette.org
 
 .PHONY: test
 test: $(jlc) $(libDir)/runtime.bc
-	echo "testing"
 	cd $(testerDir) &&	stack exec runhaskell --resolver=$(resolver) $(package-flags) -- Grade.hs $(projRootDir) -s $(jlcName) -b LLVM
 
 .PHONY: test1
 test1: $(jlc) $(libDir)/runtime.bc
-	echo "testing"
 	cd $(testerDir) &&	stack exec runhaskell --resolver=$(resolver) $(package-flags) -- Grade.hs $(projRootDir) -s $(jlcName)
 
 
@@ -63,6 +61,6 @@ pack:
 # Debug
 .PHONY:
 run: $(jlc)
-	$(jlc) $(JVL).jl -x
+	$(jlc) -d -x $(JVL).jl
 	rm -f $(JVL).bc $(JVL).ln.bc $(JVL).o $(JVL).ln.o
 	./$(JVL).x

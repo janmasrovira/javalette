@@ -8,6 +8,7 @@ data Type =
   | DoubleType
   | Pointer Type
   | Array Int Type
+  | Struct [Type]
   deriving (Eq, Show)
 
 data Value =
@@ -42,8 +43,8 @@ data Assigned a =
 data Instruction =
   Call Type String [(Type, Value)]
   | Alloca1 Type
-  | Store Type Value Value
-  | Load Type Value
+  | Store Type Value Type Value
+  | Load Type Type Value
   | Add Type Value Value
   | Sub Type Value Value
   | Mul Type Value Value
@@ -58,11 +59,13 @@ data Instruction =
   | And Type Value Value
   | Or Type Value Value
   | Xor Type Value Value
-  | Getelementptr Type Value Int Int
+  | Getelementptr Type Value Type Value Type Value
+  | Getelementptrix Type Type Value Type Value Type Value Type Value
   | InternalConstant Type Value
   | Select Type Value Type Value Type Value
   | Phi Type [(Value, Label)]
   | Unreachable
+  | Bitcast Type Value Type
   -- DEBUG
   | Verbatim String
   deriving (Show)
@@ -147,6 +150,7 @@ ppType t = case t of
   DoubleType    -> "double"
   Pointer t'    -> ppType t' ++ "*"
   Array k e     -> "[" ++ show k ++ " x " ++ ppType e ++ "]"
+  Struct ts     -> "{" ++  commaSep (map ppType ts) ++ "}"
 
 ppAssigned :: (a -> String) -> Assigned a -> String
 ppAssigned pp a = case a of
@@ -156,9 +160,9 @@ ppAssigned pp a = case a of
 ppInstruction :: Instruction -> String
 ppInstruction i = case i of
   Alloca1 ty -> unwords ["alloca", ppType ty]
-  Store t val ptr -> unwords
-    ["store", ppType t, ppValue val, ",", ppType (Pointer t), ppValue ptr]
-  Load t ptr -> unwords ["load", ppType t, ",", ppType (Pointer t), ppValue ptr]
+  Store t val tptr ptr -> unwords
+    ["store", ppType t, ppValue val, ",", ppType tptr, ppValue ptr]
+  Load t tptr ptr -> unwords ["load", ppType t, ",", ppType tptr, ppValue ptr]
   Add t a b -> binop "add" t a b
   Sub t a b -> binop "sub" t a b
   Mul t a b -> binop "mul" t a b
@@ -176,9 +180,13 @@ ppInstruction i = case i of
   Call t fun args -> unwords ["call", ppType t, ppValue (GVar fun),
                               parens (commaSep (map ppTypeValue args))]
   Unreachable -> "unreachable"
-  Getelementptr ty ptr ix1 ix2 -> unwords [
+  Getelementptr ty ptr t1 ix1 t2 ix2 -> unwords [
     "getelementptr", ppType ty, ",", ppTypeValue (Pointer ty, ptr), ","
-    , ppTypeValue (int32, IntLit ix1), ",", ppTypeValue (int32, IntLit ix2)]
+    , ppTypeValue (t1, ix1), ",", ppTypeValue (t2, ix2)]
+  Getelementptrix ty typtr ptr t1 ix1 t2 ix2 t3 ix3 -> unwords [
+    "getelementptr", ppType ty, ",", ppTypeValue (typtr, ptr), ",", ppTypeValue (t1, ix1)
+    , ",", ppTypeValue (t2, ix2), ",", ppTypeValue (t3, ix3)
+    ]
   InternalConstant t v -> unwords ["internal", "constant", ppTypeValue (t, v)]
   Select tc c t1 v1 t2 v2 -> unwords ["select", ppTypeValue (tc, c), ",",
                                      ppTypeValue (t1, v1), ",", ppTypeValue (t2, v2)]
@@ -186,9 +194,9 @@ ppInstruction i = case i of
     where
       ppitems = commaSep . map ppitem
       ppitem (val, lab) = unwords ["[", ppValue val, ",", ppLabelRef lab, "]"]
+  Bitcast t1 v1 t2 -> unwords ["bitcast", ppTypeValue (t1, v1), "to", ppType t2]
   Verbatim v -> v
   where
-    int32 = IntegerType 32
     binop op t a b = unwords [op, ppType t, ppValue a, ",", ppValue b]
 
 ppTypeValue :: (Type, Value) -> String

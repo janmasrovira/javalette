@@ -22,18 +22,27 @@ module LLVM.Gen (
   , int64Type
   , doubleType
   , charType
+  , bytePointerType
   , stringType
   , boolType
+  , arrayOfType
+  , arrayOfBaseType
+  , isPointer
   -- * Blocks
   , startBlock
   , closeCurrentBlock
   , getCurrentLabel
   -- * Variables
+  , lookupVar
   , withScope
   , declareVar
   , bindArg
   , storeToVar
   , loadVar
+  -- * Arrays
+  , allocateArray
+  , loadArrayElem
+  , storeArrayElem
   -- * Call
   , call
   , callVoid
@@ -65,6 +74,8 @@ module LLVM.Gen (
   , unreachable
   , getStringPtr
   , getelementptr
+  , getelementptrix
+  , bitcast
   -- * Debug
   , verbatim
   ) where
@@ -249,10 +260,11 @@ alloca1 :: MonadState CS m => Type -> m Value
 alloca1 t = res (Alloca1 t)
 
 store :: MonadState CS m => Type -> Value -> Value -> m ()
-store ty val ptr = emitVoid (Store ty val ptr)
+store ty val ptr = emitVoid (Store ty val (Pointer ty) ptr)
 
-load :: MonadState CS m => Type -> Value -> m Value
-load ty ptr = res (Load ty ptr)
+-- %l = load i64* %ptr ; ptr has type i64*, returns (i64, %l)
+load :: MonadState CS m => Type -> Value -> m (Type, Value)
+load ty ptr = (ty, ) <$> res (Load ty (Pointer ty) ptr)
 
 lookupVar :: MonadState CS m => String -> m (Type, Value)
 lookupVar var = do
@@ -270,8 +282,41 @@ storeToVar var val = do
 loadVar :: MonadState CS m => String -> m (Type, Value)
 loadVar var = do
   (tyVar, ptr) <- lookupVar var
-  reg <- load tyVar ptr
-  return (tyVar, reg)
+  load tyVar ptr
+
+loadArrayElem :: MonadState CS m => (Type, Value) -> [(Type, Value)] -> m (Type, Value)
+loadArrayElem var is = do
+  (Pointer telem, ptrelem) <- getArrayElemPtr var is
+  load telem ptrelem
+
+storeArrayElem :: MonadState CS m => String -> [(Type, Value)] -> Value -> m ()
+storeArrayElem var is val = do
+  tptr <- loadVar var
+  (Pointer telem, ptrelem) <- getArrayElemPtr tptr is
+  store telem val ptrelem
+
+getArrayElemPtr :: MonadState CS m => (Type, Value) -> [(Type, Value)] -> m (Type, Value)
+getArrayElemPtr r is =
+  go is r
+  where
+    go [] r = return r
+    go ((ti, i):ixs) (t, ptr) = getelementptrix t ptr 0 1 ti i >>= go ixs
+    -- NOTE: number 0: read
+    -- http://llvm.org/docs/GetElementPtr.html#what-is-the-first-index-of-the-gep-instruction
+    -- NOTE: number 1 is to index the actual array in the struct {i64, [0xt]}
+
+-- | (arrayOfType telem, %val) -> [(int64, %dim)] -> (Pointer (arrayOfType telem), %ptr)
+allocateArray :: MonadState CS m => Type -> [Int] -> m (Type, Value)
+allocateArray _ [] = error "impossible"
+allocateArray tyarr [dim] = do
+  bytesptr <- call bytePointerType "mymalloc"
+    [(int64Type, IntLit $ 8 + dim * sizeof (arrayElementType tyarr))]
+  bitcast bytePointerType bytesptr retty
+  where
+    mkDim int = (int64Type, IntLit int)
+    retty = tyarr
+    telem = arrayElementType tyarr
+allocateArray tyarr dims = undefined
 
 emit :: MonadState CS m => Assigned Instruction -> m ()
 emit i = withCurrent (modifyBlock appendInstr)
@@ -293,11 +338,64 @@ voidType = VoidType
 int64Type :: Type
 int64Type = IntegerType 64
 
+int32Type :: Type
+int32Type = IntegerType 32
+
 charType :: Type
 charType = IntegerType 8
 
 doubleType :: Type
 doubleType = DoubleType
+
+bytePointerType :: Type
+bytePointerType = Pointer charType
+
+-- | Returns the size in bytes.
+--
+-- Does not work for arrays because we always store 0 sized arrays although they
+-- have more elements. [0 x int64]
+sizeof :: Type -> Int
+sizeof t
+  | t == int64Type = 8
+  | t == doubleType = 8
+  | t == boolType = 1
+  | isPointer t = 8
+  | Struct ms <- t = sum (map sizeof ms)
+  | Array _ _ <- t =  error "unknown"
+  | otherwise = undefined
+
+
+
+-- d = 1 -> {i64, [0 x t]}*
+-- d = 2 -> {i64, [0 x {i64, [0 x t]}*}*
+-- ...
+-- ptrArrayLengthTypeDims :: Type -> Int -> Type
+-- ptrArrayLengthTypeDims t dims
+--   | dims <= 0 = error "non positive dimensions"
+--   | dims == 1 =  Pointer (Struct [int64Type, Array 0 t])
+--   | otherwise =  Pointer (Struct [int64Type, Array 0 (ptrArrayLengthTypeDims t (dims - 1))])
+
+isPointer :: Type -> Bool
+isPointer t
+  | Pointer _ <- t = True
+  | otherwise = False
+
+-- | Given the type an element returns the type of the array.
+arrayOfType :: Type -> Type
+arrayOfType t = Pointer (Struct [int64Type, Array 0 t])
+
+-- | Given the basic type and the number of dimensions returns the type of the array.
+arrayOfBaseType :: Type -> Int -> Type
+arrayOfBaseType bt ndims
+  | ndims <= 0 = error "ndims <= 0"
+  | ndims == 1 = arrayOfType bt
+  | otherwise = arrayOfType (arrayOfBaseType bt (ndims - 1))
+
+-- | Given the type of the array returns the type of an element.
+arrayElementType :: Type -> Type
+arrayElementType (Pointer (Struct [ix, Array 0 t]))
+  | ix == int64Type = t
+arrayElementType t = error $ "wrong type : " ++ show t
 
 stringType :: Type
 stringType = Pointer charType
@@ -375,7 +473,23 @@ unreachable :: MonadState CS m => m ()
 unreachable = emitVoid Unreachable
 
 getelementptr :: MonadState CS m => Type -> Value -> Int -> Int -> m Value
-getelementptr ty ptr ix1 ix2 = res (Getelementptr ty ptr ix1 ix2)
+getelementptr ty ptr ix1 ix2 = res (
+  Getelementptr ty ptr
+    int64Type (IntLit ix1) int64Type (IntLit ix2))
+
+getelementptrix :: MonadState CS m =>
+  Type -> Value -> Int -> Int -> Type -> Value -> m (Type, Value)
+getelementptrix typtrarr ptr ix1 ix2 t3 ix3 = (Pointer (arrayElementType typtrarr), )
+  <$> res (
+  Getelementptrix (unPointer typtrarr) typtrarr ptr int32Type (IntLit ix1) int32Type (IntLit ix2)
+  t3 ix3)
+  where
+    unPointer (Pointer t) = t
+    unPointer _ = error "unpointer"
+
+
+bitcast :: MonadState CS m => Type -> Value -> Type -> m (Type, Value)
+bitcast t1 v1 t2 = (t2, ) <$> res (Bitcast t1 v1 t2)
 
 verbatim :: MonadState CS m => String -> m ()
 verbatim = emitVoid . Verbatim

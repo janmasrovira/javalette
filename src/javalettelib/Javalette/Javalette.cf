@@ -88,7 +88,7 @@ ELength.   Expr7 ::= Expr7 ".length" ;
 
 EArrIx.    Expr7 ::= Expr7 [ArrayIx] ;
 
-EArrInit. Expr7 ::= "new" Type [ArrayIx] ;
+EArrInit. Expr7 ::= "new" Type [ArrayDim] ;
 
 Neg.       Expr5 ::= "-" Expr7 ;
 
@@ -133,9 +133,13 @@ EQU.       RelOp ::= "==" ;
 NE.        RelOp ::= "!=" ;
 
 -- Arrays --------------------------------------------------
-ArrIx. ArrayIx ::= "[" Integer "]" ;
+ArrDim. ArrayDim ::= "[" Integer "]" ;
+
+ArrIx. ArrayIx   ::= "[" Expr "]" ;
 
 separator nonempty ArrayIx "" ;
+
+separator nonempty ArrayDim "" ;
 
 -- comments ------------------------------------------------
 

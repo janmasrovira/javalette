@@ -14,7 +14,9 @@ import qualified Data.Map                       as Map
 
 import           Extra
 import           Javalette.Grammar.AbsJavalette
-import           Javalette.TypeChecker          (reachRet, staticEvalBool)
+import           Javalette.TypeChecker          (reachRet, staticEvalBool,
+                                                 unArrayDim, unArrayIx,
+                                                 unArrayType)
 import           LLVM.Gen                       as IR
 import qualified LLVM.IR                        as IR
 
@@ -44,6 +46,8 @@ codeGen p@(Prog ds) = execLS $ do
       , ("printString", (voidType, [(stringType, "ptr")]))
       , ("readInt", (int64Type, []))
       , ("readDouble", (doubleType, []))
+      , ("mycalloc", (bytePointerType, [(int64Type, "k"), (int64Type, "size")]))
+      , ("mymalloc", (bytePointerType, [(int64Type, "bytes")]))
       ]
 
 -- | Collects all string literals in a program. String literals can only appear
@@ -84,19 +88,18 @@ genTopDef (FnDef (mapType -> t) (Ident fun) args (Block body)) = do
 genStmts :: forall m. (MonadReader GlobalEnv m, MonadState CS m) => [Stmt] -> m ()
 genStmts [] = return ()
 genStmts (s:ss) = case s of
-  SExp e            -> genVoidExp e >> genStmts ss
-  Decl ty items     -> gdecl ty items >> genStmts ss
-  Ass (LhsIdent (Ident var)) e -> gass var e >> genStmts ss
-  Ass _ e -> undefined
-  Return e          -> gret e
-  Empty             -> return () >> genStmts ss
-  BStmt (Block b)   -> withScope (genStmts b) >> genStmts ss
-  VReturn           -> retVoid
-  Cond c t          -> gcond c t >> genStmts ss
-  CondElse c t f    -> gcondelse c t f >> genStmts ss
-  While c w         -> gwhile c w
-  Incr (Ident var)  -> incr var >> genStmts ss
-  Decr (Ident var)  -> decr var >> genStmts ss
+  SExp e           -> genVoidExp e >> genStmts ss
+  Decl ty items    -> gdecl ty items >> genStmts ss
+  Ass  lhs e       -> gass lhs e >> genStmts ss
+  Return e         -> gret e
+  Empty            -> return () >> genStmts ss
+  BStmt (Block b)  -> withScope (genStmts b) >> genStmts ss
+  VReturn          -> retVoid
+  Cond c t         -> gcond c t >> genStmts ss
+  CondElse c t f   -> gcondelse c t f >> genStmts ss
+  While c w        -> gwhile c w
+  Incr (Ident var) -> incr var >> genStmts ss
+  Decr (Ident var) -> decr var >> genStmts ss
   where
     decr var = do
       (ty, val) <- loadVar var
@@ -126,9 +129,17 @@ genStmts (s:ss) = case s of
     gret e = do
       (ty, res) <- genExp e
       ret ty res
-    gass var e = do
-      res <- genExp' e
-      storeToVar var res
+    gass lhs e =
+      case lhs of
+        LhsIdent (Ident var) -> gassvar var
+        LhsArray (Ident var) (map unArrayIx -> eixs) -> do
+          ixs <- mapM genExp eixs
+          re <- genExp' e
+          storeArrayElem var ixs re
+       where
+         gassvar var = do
+           res <- genExp' e
+           storeToVar var res
     gcondelse c t f
      | Just False <- sc = withScope (genStmts [f])
      | Just True <- sc = withScope (genStmts [t])
@@ -185,11 +196,12 @@ genStmts (s:ss) = case s of
 
 mapType :: Type -> IR.Type
 mapType t = case t of
-  Int    -> int64Type
-  Double -> doubleType
-  Void   -> voidType
-  Bool   -> boolType
-  String -> stringType
+  Int                  -> int64Type
+  Double               -> doubleType
+  Void                 -> voidType
+  Bool                 -> boolType
+  String               -> stringType
+  Array (mapType -> r) -> arrayOfType r
 
 genVoidExp :: forall m. (MonadReader GlobalEnv m, MonadState CS m) => Expr -> m ()
 genVoidExp e = case e of
@@ -223,6 +235,9 @@ genExp e = case e of
   EAnd a b              -> glorand True a b
   EOr a b               -> glorand False a b
   EString str           -> getStringPtr str
+  EArrInit t ixs        -> garrini t (map unArrayDim ixs)
+  ELength a             -> undefined
+  EArrIx e ixs          -> garrix e ixs
   where
     grel a rel b = do
       (ty, ra) <- genExp a
@@ -303,6 +318,22 @@ genExp e = case e of
               | IR.IntegerType _ <- ty = Left . fst
               | IR.DoubleType <- ty = Right . snd
               | otherwise = error $ "cannot compare things of type " ++ show ty
+    -- | Returns a pointer to an allocated array in the heap
+    --
+    -- basetype is int, double, etc
+    garrini (mapType -> basetype) dims = allocateArray (arrayOfBaseType basetype (length dims)) dims
+    garrix a (map unArrayIx -> eixs) = do
+      ixs <- mapM genExp eixs
+      ra <- genExp a
+      loadArrayElem ra ixs
+
+-- callMyCalloc :: MonadState CS f => IR.Type -> Int -> f (IR.Type, IR.Value)
+-- callMyCalloc telem many = do
+--   vptr <- call bytePointerType "mycalloc"
+--     [(int64Type, IR.IntLit many), (int64Type, IR.IntLit size)]
+--   (ptrty, ) <$> bitcast bytePointerType vptr ptrty
+--   where ptrty = IR.Pointer telem
+--         size = sizeofIR telem
 
 
 one :: IR.Type -> IR.Value
