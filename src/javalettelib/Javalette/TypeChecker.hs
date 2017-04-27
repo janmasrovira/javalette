@@ -97,8 +97,8 @@ buildFunTable (Prog ds) = foldM addDef predefinedFunTable ds
         signature = (map argType args, ty)
 
 -- | Add a variable to the table.
-addVar :: (MonadState VarTable m, MonadError Error m) => Level -> Ident -> Type -> m ()
-addVar lvl var t = do
+addVar :: (MonadState VarTable m, MonadError Error m) => Ident -> Type -> m ()
+addVar var t = do
   vt@(vt0:_) <- get
   case Map.lookup var vt0 of
     Nothing -> insertVar vt
@@ -111,7 +111,7 @@ addVar lvl var t = do
 varLookup :: MonadState VarTable m => m VarLookup
 varLookup = do
   vt <- get
-  return (\var -> lookupMaps var vt)
+  return (`lookupMaps` vt)
 
 -- | Checks that a program is type-correct.
 checkProgram :: MonadError Error m => Program -> m ()
@@ -135,7 +135,7 @@ checkDef (FnDef ret fun args (Block s)) = do
   unless (ret == Void) (checkReachRet fun s)
     where
       addArg :: forall m. (MonadError Error m, MonadState VarTable m) => Arg -> m ()
-      addArg (Argument t var) = addVar 0 var t
+      addArg (Argument t var) = addVar var t
 
 -- | Checks that a sequence of statements are type-correct.
 checkStmts :: (MonadState VarTable m, MonadReader FunTable m, MonadError Error m) => Type -> [Stmt] -> m ()
@@ -165,22 +165,21 @@ staticEvalBool e = case e of
 
 -- | Checks that a statement is type-correct.
 checkStmt :: forall m. (MonadState VarTable m, MonadReader FunTable m, MonadError Error m) => Type -> Stmt -> m ()
-checkStmt ret stmt = void $ go 0 stmt
+checkStmt ret stmt = void $ go stmt
   where
-    go :: Level -> Stmt -> m ()
-    go lvl s =
+    go :: Stmt -> m ()
+    go s =
       case s of
         Empty -> return ()
         SExp e -> infExp e
         BStmt (Block b) -> gos1 b
         Decl ty itms -> mapM_ checkItem itms
-          where checkItem itm = do
+          where checkItem itm =
                   case itm of
-                    NoInit var -> addVar lvl var ty
+                    NoInit var -> addVar var ty
                     Init var e -> do
-                      vl <- varLookup
                       chkExp e ty
-                      addVar lvl var ty
+                      addVar var ty
         Ass var e -> do
           vl <- varLookup
           ty <- lookupLhsType vl var
@@ -202,11 +201,11 @@ checkStmt ret stmt = void $ go 0 stmt
         Incr var -> do
           vl <- varLookup
           typ <- lookupVarType vl var
-          go0 (desugarIncr typ var)
+          go (desugarIncr typ var)
         Decr var -> do
           vl <- varLookup
           typ <- lookupVarType vl var
-          go0 (desugarDecr typ var)
+          go (desugarDecr typ var)
       where
         getEnv = do
           vl <- varLookup
@@ -226,9 +225,8 @@ checkStmt ret stmt = void $ go 0 stmt
             _      -> error $ show typ ++ " is not a numeric type"
         desugarIncr ty var = Ass (LhsIdent var) (EAdd (EVar var) Plus (oneOfType ty))
         desugarDecr ty var = Ass (LhsIdent var) (EAdd (EVar var) Minus (oneOfType ty))
-        go1 = withNewLevel . go (lvl + 1)
-        gos1 = withNewLevel . mapM_ (go (lvl + 1))
-        go0 = go lvl
+        go1 = withNewLevel . go
+        gos1 = withNewLevel . mapM_ go
 
 withNewLevel :: MonadState VarTable m => m a -> m a
 withNewLevel ma = pushLevel >> ma <* popLevel
