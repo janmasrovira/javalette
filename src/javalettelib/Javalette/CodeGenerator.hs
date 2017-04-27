@@ -88,18 +88,19 @@ genTopDef (FnDef (mapType -> t) (Ident fun) args (Block body)) = do
 genStmts :: forall m. (MonadReader GlobalEnv m, MonadState CS m) => [Stmt] -> m ()
 genStmts [] = return ()
 genStmts (s:ss) = case s of
-  SExp e           -> genVoidExp e >> genStmts ss
-  Decl ty items    -> gdecl ty items >> genStmts ss
-  Ass  lhs e       -> gass lhs e >> genStmts ss
-  Return e         -> gret e
-  Empty            -> return () >> genStmts ss
-  BStmt (Block b)  -> withScope (genStmts b) >> genStmts ss
-  VReturn          -> retVoid
-  Cond c t         -> gcond c t >> genStmts ss
-  CondElse c t f   -> gcondelse c t f >> genStmts ss
-  While c w        -> gwhile c w
-  Incr (Ident var) -> incr var >> genStmts ss
-  Decr (Ident var) -> decr var >> genStmts ss
+  SExp e            -> genVoidExp e >> genStmts ss
+  Decl ty items     -> gdecl ty items >> genStmts ss
+  Ass  lhs e        -> gass lhs e >> genStmts ss
+  Return e          -> gret e
+  Empty             -> return () >> genStmts ss
+  BStmt (Block b)   -> withScope (genStmts b) >> genStmts ss
+  VReturn           -> retVoid
+  Cond c t          -> gcond c t >> genStmts ss
+  CondElse c t f    -> gcondelse c t f >> genStmts ss
+  While c w         -> gwhile c w
+  Incr (Ident var)  -> incr var >> genStmts ss
+  Decr (Ident var)  -> decr var >> genStmts ss
+  SIter t var arr s -> giter t var arr s >> genStmts ss
   where
     decr var = do
       (ty, val) <- loadVar var
@@ -183,15 +184,37 @@ genStmts (s:ss) = case s of
           lbody <- label' "body"
           lend <- label' "endwhile"
           br lcond
+
           startBlock lcond
           rc <- genExp' c
           brCond rc lbody lend
+
           startBlock lbody
           withScope (genStmts [s])
           br lcond
+
           unless rets (startBlock lend >> genStmts ss)
       where sc = staticEvalBool c
             rets = reachRet (While c s)
+    -- for (t v : a) s ===
+    -- int ix = 0;
+    -- int len = a.length
+    -- while (ix < a.length) {v = a[ix]; s; ix++;}
+    giter tvar itVar earr body = do
+      arrVar <- Ident <$> internalVar "arr" -- needed to avoid calculating multiple types earr.
+      ixVar <- Ident <$> internalVar "ix"
+      lenVar <- Ident <$> internalVar "len"  -- not strictly needed by I prefer to have it.
+
+      genStmts [Decl (Array tvar) [Init arrVar earr]]
+      genStmts [Decl Int [Init lenVar (ELength (EVar arrVar)), NoInit ixVar]] -- ix initialized to 0 automatically.
+
+      let cond = ERel (EVar ixVar) LTH (EVar lenVar)
+          itbody = BStmt $ Block [
+            Decl tvar [Init itVar(EArrIx (EVar arrVar) [ArrIx (EVar ixVar)])] -- v = a[ix]
+            , body
+            , Incr ixVar -- ++ix;
+            ]
+      genStmts [While cond itbody]
 
 
 mapType :: Type -> IR.Type
@@ -245,7 +268,7 @@ genExp e = case e of
       let icmp' r = icmp r ty ra rb
           fcmp' r = fcmp r ty ra rb
           irrel = mapRelOp rel ty
-      (boolType, ) <$> either icmp' fcmp' irrel
+      either icmp' fcmp' irrel
     gneg a = do
       (ty, re) <- genExp a
       let z = zero ty
@@ -256,7 +279,7 @@ genExp e = case e of
     zero ty =  numlit ty 0
     gnot a = do
       ra <- genExp' a
-      (boolType, ) <$> icmp IR.Eq boolType ra (IR.IntLit 0)
+      icmp IR.Eq boolType ra (IR.IntLit 0)
     gadd a op b = do
       (ty, ra) <- genExp a
       rb <- genExp' b
@@ -297,15 +320,14 @@ genExp e = case e of
       lop2end <- getCurrentLabel
       br lend
       startBlock lend
-      res <- phi boolType [(ra, lop1), (rb, lop2end)]
-      return (boolType, res)
+      phi boolType [(ra, lop1), (rb, lop2end)]
     gapp :: String -> [Expr] -> m (IR.Type, IR.Value)
     gapp fun args = do
       rargs <- mapM genExp args
       retty <- lookupRetType fun
       if
         | retty == voidType -> error "void expression"
-        | otherwise         -> (retty, ) <$> call retty fun rargs
+        | otherwise         -> call retty fun rargs
     mapRelOp :: RelOp -> IR.Type -> Either IR.IComparison IR.FComparison
     mapRelOp rel ty = case rel of
       LTH -> sel (IR.SLT, IR.OLT)
@@ -319,22 +341,12 @@ genExp e = case e of
               | IR.DoubleType <- ty = Right . snd
               | otherwise = error $ "cannot compare things of type " ++ show ty
     -- | Returns a pointer to an allocated array in the heap
-    --
-    -- basetype is int, double, etc
-    garrini (mapType -> basetype) dims = allocateArray (arrayOfBaseType basetype (length dims)) dims
+    garrini (mapType -> basetype) dims =
+      allocateArray (arrayOfBaseType basetype (length dims)) dims
     garrix a (map unArrayIx -> eixs) = do
       ixs <- mapM genExp eixs
       ra <- genExp a
       loadArrayElem ra ixs
-
--- callMyCalloc :: MonadState CS f => IR.Type -> Int -> f (IR.Type, IR.Value)
--- callMyCalloc telem many = do
---   vptr <- call bytePointerType "mycalloc"
---     [(int64Type, IR.IntLit many), (int64Type, IR.IntLit size)]
---   (ptrty, ) <$> bitcast bytePointerType vptr ptrty
---   where ptrty = IR.Pointer telem
---         size = sizeofIR telem
-
 
 one :: IR.Type -> IR.Value
 one ty = numlit ty 1

@@ -48,6 +48,8 @@ While.     Stmt ::= "while" "(" Expr ")" Stmt ;
 
 SExp.      Stmt ::= Expr  ";" ;
 
+SIter. Stmt ::= "for" "(" Type Ident ":" Expr ")" Stmt ;
+
 -- LHS -----------------------------------------------------
 
 LhsIdent. Lhs ::= Ident ;

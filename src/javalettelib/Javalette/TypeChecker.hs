@@ -171,7 +171,7 @@ checkStmt ret stmt = void $ go stmt
     go s =
       case s of
         Empty -> return ()
-        SExp e -> infExp e
+        SExp e -> void $ infExp e
         BStmt (Block b) -> gos1 b
         Decl ty itms -> mapM_ checkItem itms
           where checkItem itm =
@@ -206,6 +206,9 @@ checkStmt ret stmt = void $ go stmt
           vl <- varLookup
           typ <- lookupVarType vl var
           go (desugarDecr typ var)
+        SIter t var arr s1 -> do
+          checkExp (Array t) arr
+          withNewLevel (addVar var t >> checkStmt ret s1)
       where
         getEnv = do
           vl <- varLookup
@@ -215,9 +218,8 @@ checkStmt ret stmt = void $ go stmt
         chkExp e ty = do
           env <- getEnv
           runReaderT (checkExpr e ty) env
-        infExp e = do
-          env <- getEnv
-          runReaderT (void $ inferExpr e) env
+        checkExp t e = getEnv >>= runReaderT (checkExpr t e)
+        infExp e = getEnv >>= runReaderT (inferExpr e)
         oneOfType typ =
           case typ of
             Double -> ELitDouble 1

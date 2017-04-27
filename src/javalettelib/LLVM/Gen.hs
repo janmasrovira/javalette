@@ -77,6 +77,7 @@ module LLVM.Gen (
   , getelementptr
   , getelementptrix
   , bitcast
+  , internalVar
   -- * Debug
   , verbatim
   ) where
@@ -91,6 +92,7 @@ import qualified Data.Map             as Map
 import           Data.Maybe
 import           Extra
 import           LLVM.IR
+
 
 data BlockBuilder = BlockBuilder {
   _id             :: Int
@@ -183,6 +185,10 @@ label = do
 -- | Custom label
 label' :: MonadState CS m => String -> m Label
 label' str = ((str ++ "_") ++) <$> label
+
+-- | Internal jvl variable name
+internalVar :: MonadState CS f => String -> f String
+internalVar str = (str ++ ) <$> label' "_internal_var"
 
 newBlockId :: MonadState CS m => m Int
 newBlockId = do
@@ -296,6 +302,11 @@ storeArrayElem var is val = do
   (Pointer telem, ptrelem) <- getArrayElemPtr tptr is
   store telem val ptrelem
 
+-- | It calculates the pointer to an element of an array. It does no load any
+-- data from memory.
+--
+-- The first argument is a pointer to the array.
+-- The second argument are its indices.
 getArrayElemPtr :: MonadState CS m => (Type, Value) -> [(Type, Value)] -> m (Type, Value)
 getArrayElemPtr r is =
   go is r
@@ -311,7 +322,7 @@ allocateArray :: MonadState CS m => Type -> [Int] -> m (Type, Value)
 allocateArray _ [] = error "impossible"
 allocateArray tyarr [dim] = do
   bytesptr <- callMalloc (8 + dim * sizeof (arrayElementType tyarr))
-  res <- bitcast bytePointerType bytesptr tyarr
+  res <- bitcast bytesptr tyarr
   lenptr <- snd <$> getArrayLenPtr res
   store int64Type (IntLit dim) lenptr
   return res
@@ -321,13 +332,13 @@ allocateArray tyarr [dim] = do
 allocateArray tyarr dims = undefined
 
 -- | Allocates the given number of bytes and sets them to 0.
-callCalloc :: MonadState CS m => Int -> m Value
+callCalloc :: MonadState CS m => Int -> m (Type, Value)
 callCalloc bytes =
   call bytePointerType "mycalloc"
   [(int64Type, IntLit 1), (int64Type, IntLit bytes)]
 
 -- | Allocates the given number of bytes.
-callMalloc :: MonadState CS m => Int -> m Value
+callMalloc :: MonadState CS m => Int -> m (Type, Value)
 callMalloc bytes = call bytePointerType allocfun [(int64Type, IntLit bytes)]
   where
     allocfun = "mymalloc"
@@ -362,6 +373,10 @@ voidType = VoidType
 int64Type :: Type
 int64Type = IntegerType 64
 
+-- | indices must have type int32.
+--
+-- from the docs: When indexing into a (optionally packed) structure, only i32
+-- integer constants are allowed ...
 int32Type :: Type
 int32Type = IntegerType 32
 
@@ -387,17 +402,6 @@ sizeof t
   | Struct ms <- t = sum (map sizeof ms)
   | Array _ _ <- t =  error "unknown"
   | otherwise = undefined
-
-
-
--- d = 1 -> {i64, [0 x t]}*
--- d = 2 -> {i64, [0 x {i64, [0 x t]}*}*
--- ...
--- ptrArrayLengthTypeDims :: Type -> Int -> Type
--- ptrArrayLengthTypeDims t dims
---   | dims <= 0 = error "non positive dimensions"
---   | dims == 1 =  Pointer (Struct [int64Type, Array 0 t])
---   | otherwise =  Pointer (Struct [int64Type, Array 0 (ptrArrayLengthTypeDims t (dims - 1))])
 
 isPointer :: Type -> Bool
 isPointer t
@@ -463,14 +467,14 @@ lor t a b = res (Or t a b)
 lxor :: MonadState CS m => Type -> Value -> Value -> m Value
 lxor t a b = res (Xor t a b)
 
-call :: MonadState CS m => Type -> String -> [(Type, Value)] -> m Value
-call t f args = res (Call t f args)
+call :: MonadState CS m => Type -> String -> [(Type, Value)] -> m (Type, Value)
+call t f args = (t, ) <$> res (Call t f args)
 
-icmp :: MonadState CS m => IComparison -> Type -> Value -> Value -> m Value
-icmp cmp ty a b = res (ICmp cmp ty a b)
+icmp :: MonadState CS m => IComparison -> Type -> Value -> Value -> m (Type, Value)
+icmp cmp ty a b = (boolType, ) <$> res (ICmp cmp ty a b)
 
-fcmp :: MonadState CS m => FComparison -> Type -> Value -> Value -> m Value
-fcmp cmp ty a b = res (FCmp cmp ty a b)
+fcmp :: MonadState CS m => FComparison -> Type -> Value -> Value -> m (Type, Value)
+fcmp cmp ty a b = (boolType, ) <$> res (FCmp cmp ty a b)
 
 br :: MonadState CS m => Label -> m ()
 br l = closeCurrentBlock (Br l)
@@ -490,8 +494,8 @@ retVoid = closeCurrentBlock RetVoid
 select :: MonadState CS m => Value -> (Type, Value) -> (Type, Value) -> m Value
 select c (t1, v1) (t2, v2) = res (Select boolType c t1 v1 t2 v2)
 
-phi :: MonadState CS m => Type -> [(Value, Label)] -> m Value
-phi t assocs = res (Phi t assocs)
+phi :: MonadState CS m => Type -> [(Value, Label)] -> m (Type, Value)
+phi t assocs = (t, ) <$> res (Phi t assocs)
 
 unreachable :: MonadState CS m => m ()
 unreachable = emitVoid Unreachable
@@ -509,11 +513,11 @@ getelementptrix typtrarr ptr ix1 ix2 t3 ix3 = (Pointer (arrayElementType typtrar
   t3 ix3)
 
 unPointer (Pointer t) = t
-unPointer _ = error "unpointer"
+unPointer _ = error $ "unpointer"
 
-
-bitcast :: MonadState CS m => Type -> Value -> Type -> m (Type, Value)
-bitcast t1 v1 t2 = (t2, ) <$> res (Bitcast t1 v1 t2)
+-- | YOLO type cast. I only use it for malloc/calloc
+bitcast :: MonadState CS m => (Type, Value) -> Type -> m (Type, Value)
+bitcast (t1, v1) t2 = (t2, ) <$> res (Bitcast t1 v1 t2)
 
 verbatim :: MonadState CS m => String -> m ()
 verbatim = emitVoid . Verbatim
