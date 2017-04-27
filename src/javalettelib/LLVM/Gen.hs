@@ -42,6 +42,7 @@ module LLVM.Gen (
   -- * Arrays
   , allocateArray
   , loadArrayElem
+  , loadArrayLen
   , storeArrayElem
   -- * Call
   , call
@@ -264,7 +265,7 @@ store ty val ptr = emitVoid (Store ty val (Pointer ty) ptr)
 
 -- %l = load i64* %ptr ; ptr has type i64*, returns (i64, %l)
 load :: MonadState CS m => Type -> Value -> m (Type, Value)
-load ty ptr = (ty, ) <$> res (Load ty (Pointer ty) ptr)
+load retty ptr = (retty, ) <$> res (Load retty (Pointer retty) ptr)
 
 lookupVar :: MonadState CS m => String -> m (Type, Value)
 lookupVar var = do
@@ -309,14 +310,37 @@ getArrayElemPtr r is =
 allocateArray :: MonadState CS m => Type -> [Int] -> m (Type, Value)
 allocateArray _ [] = error "impossible"
 allocateArray tyarr [dim] = do
-  bytesptr <- call bytePointerType "mymalloc"
-    [(int64Type, IntLit $ 8 + dim * sizeof (arrayElementType tyarr))]
-  bitcast bytePointerType bytesptr retty
+  bytesptr <- callMalloc (8 + dim * sizeof (arrayElementType tyarr))
+  res <- bitcast bytePointerType bytesptr tyarr
+  lenptr <- snd <$> getArrayLenPtr res
+  store int64Type (IntLit dim) lenptr
+  return res
   where
     mkDim int = (int64Type, IntLit int)
-    retty = tyarr
     telem = arrayElementType tyarr
 allocateArray tyarr dims = undefined
+
+-- | Allocates the given number of bytes and sets them to 0.
+callCalloc :: MonadState CS m => Int -> m Value
+callCalloc bytes =
+  call bytePointerType "mycalloc"
+  [(int64Type, IntLit 1), (int64Type, IntLit bytes)]
+
+-- | Allocates the given number of bytes.
+callMalloc :: MonadState CS m => Int -> m Value
+callMalloc bytes = call bytePointerType allocfun [(int64Type, IntLit bytes)]
+  where
+    allocfun = "mymalloc"
+
+-- | The argument is the pointer to an array. (i.e. a pointer to a pointer to a struct)
+getArrayLenPtr :: MonadState CS m => (Type, Value) -> m (Type, Value)
+getArrayLenPtr (tyarr, arr) = (int64Type, ) <$> getelementptr (unPointer tyarr) arr 0 0
+
+-- | The argument is the pointer to an array. (i.e. a pointer to a pointer to a struct)
+loadArrayLen :: MonadState CS m => (Type, Value) -> m (Type, Value)
+loadArrayLen arr = do
+  lenptr <- snd <$> getArrayLenPtr arr
+  load int64Type lenptr
 
 emit :: MonadState CS m => Assigned Instruction -> m ()
 emit i = withCurrent (modifyBlock appendInstr)
@@ -475,7 +499,7 @@ unreachable = emitVoid Unreachable
 getelementptr :: MonadState CS m => Type -> Value -> Int -> Int -> m Value
 getelementptr ty ptr ix1 ix2 = res (
   Getelementptr ty ptr
-    int64Type (IntLit ix1) int64Type (IntLit ix2))
+    int32Type (IntLit ix1) int32Type (IntLit ix2))
 
 getelementptrix :: MonadState CS m =>
   Type -> Value -> Int -> Int -> Type -> Value -> m (Type, Value)
@@ -483,9 +507,9 @@ getelementptrix typtrarr ptr ix1 ix2 t3 ix3 = (Pointer (arrayElementType typtrar
   <$> res (
   Getelementptrix (unPointer typtrarr) typtrarr ptr int32Type (IntLit ix1) int32Type (IntLit ix2)
   t3 ix3)
-  where
-    unPointer (Pointer t) = t
-    unPointer _ = error "unpointer"
+
+unPointer (Pointer t) = t
+unPointer _ = error "unpointer"
 
 
 bitcast :: MonadState CS m => Type -> Value -> Type -> m (Type, Value)

@@ -236,7 +236,7 @@ genExp e = case e of
   EOr a b               -> glorand False a b
   EString str           -> getStringPtr str
   EArrInit t ixs        -> garrini t (map unArrayDim ixs)
-  ELength a             -> undefined
+  ELength a             -> genExp a >>= loadArrayLen
   EArrIx e ixs          -> garrix e ixs
   where
     grel a rel b = do
