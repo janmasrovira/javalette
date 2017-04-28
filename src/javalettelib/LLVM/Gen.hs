@@ -43,7 +43,7 @@ module LLVM.Gen (
   , allocateArray
   , loadArrayElem
   , loadArrayLen
-  , storeArrayElem
+  , storeArrayVarElem
   -- * Call
   , call
   , callVoid
@@ -264,14 +264,14 @@ bindArg :: MonadState CS m => Type -> String -> Value -> m ()
 bindArg = insertVarToTable
 
 alloca1 :: MonadState CS m => Type -> m Value
-alloca1 t = res (Alloca1 t)
+alloca1 t = assign (Alloca1 t)
 
 store :: MonadState CS m => Type -> Value -> Value -> m ()
 store ty val ptr = emitVoid (Store ty val (Pointer ty) ptr)
 
 -- %l = load i64* %ptr ; ptr has type i64*, returns (i64, %l)
 load :: MonadState CS m => Type -> Value -> m (Type, Value)
-load retty ptr = (retty, ) <$> res (Load retty (Pointer retty) ptr)
+load retty ptr = (retty, ) <$> assign (Load retty (Pointer retty) ptr)
 
 lookupVar :: MonadState CS m => String -> m (Type, Value)
 lookupVar var = do
@@ -296,40 +296,49 @@ loadArrayElem var is = do
   (Pointer telem, ptrelem) <- getArrayElemPtr var is
   load telem ptrelem
 
-storeArrayElem :: MonadState CS m => String -> [(Type, Value)] -> Value -> m ()
-storeArrayElem var is val = do
+storeArrayVarElem :: MonadState CS m => String -> [(Type, Value)] -> Value -> m ()
+storeArrayVarElem var is val = do
   tptr <- loadVar var
+  storeArrayElem tptr is val
+
+
+storeArrayElem :: MonadState CS m => (Type, Value) -> [(Type, Value)] -> Value -> m ()
+storeArrayElem tptr is val = do
   (Pointer telem, ptrelem) <- getArrayElemPtr tptr is
   store telem val ptrelem
 
--- | It calculates the pointer to an element of an array. It does no load any
--- data from memory.
+
+-- | It calculates the pointer to an element of an array. It only loads data
+-- from memory if it has more than 1 dimension.
 --
--- The first argument is a pointer to the array.
+-- The first argument is the array.
 -- The second argument are its indices.
 getArrayElemPtr :: MonadState CS m => (Type, Value) -> [(Type, Value)] -> m (Type, Value)
-getArrayElemPtr r is =
-  go is r
-  where
-    go [] r = return r
-    go ((ti, i):ixs) (t, ptr) = getelementptrix t ptr 0 1 ti i >>= go ixs
-    -- NOTE: number 0: read
+getArrayElemPtr arr is = case is of
+  [] -> error "no dimensions"
+  [ix] -> getElemPtrAt ix
+  (ix:ixs) -> do
+      (Pointer tsubarr, ptrsubarr) <- getElemPtrAt ix
+      subarr <- load tsubarr ptrsubarr
+      getArrayElemPtr subarr ixs
+  where getElemPtrAt = getelementptrix arr 0 1
+    -- NOTE: index 0: read this link:
     -- http://llvm.org/docs/GetElementPtr.html#what-is-the-first-index-of-the-gep-instruction
-    -- NOTE: number 1 is to index the actual array in the struct {i64, [0xt]}
+    -- NOTE: index 1 is the index to the actual array in the struct {i64, [0xt]}
 
--- | (arrayOfType telem, %val) -> [(int64, %dim)] -> (Pointer (arrayOfType telem), %ptr)
+-- | (arrayOfType telem, %val) -> [(int64, %dim)] -> ((arrayOfType telem), %ptr)
 allocateArray :: MonadState CS m => Type -> [Int] -> m (Type, Value)
 allocateArray _ [] = error "impossible"
-allocateArray tyarr [dim] = do
-  bytesptr <- callMalloc (8 + dim * sizeof (arrayElementType tyarr))
+allocateArray tyarr (dim:ds) = do
+  bytesptr <- callMalloc (8 + dim * sizeof telem)
   res <- bitcast bytesptr tyarr
   lenptr <- snd <$> getArrayLenPtr res
   store int64Type (IntLit dim) lenptr
+  sequence_ [ fmap snd (allocateArray telem ds)
+            >>= storeArrayElem res [(int64Type, IntLit i)]
+            | not (null ds), i <- [0..dim - 1] ]
   return res
-  where
-    mkDim int = (int64Type, IntLit int)
-    telem = arrayElementType tyarr
-allocateArray tyarr dims = undefined
+  where telem = arrayElementType tyarr
 
 -- | Allocates the given number of bytes and sets them to 0.
 callCalloc :: MonadState CS m => Int -> m (Type, Value)
@@ -343,11 +352,11 @@ callMalloc bytes = call bytePointerType allocfun [(int64Type, IntLit bytes)]
   where
     allocfun = "mymalloc"
 
--- | The argument is the pointer to an array. (i.e. a pointer to a pointer to a struct)
+-- | The argument must have type (arrayOfType sometype)
 getArrayLenPtr :: MonadState CS m => (Type, Value) -> m (Type, Value)
 getArrayLenPtr (tyarr, arr) = (int64Type, ) <$> getelementptr (unPointer tyarr) arr 0 0
 
--- | The argument is the pointer to an array. (i.e. a pointer to a pointer to a struct)
+-- | The argument must have type (arrayOfType sometype)
 loadArrayLen :: MonadState CS m => (Type, Value) -> m (Type, Value)
 loadArrayLen arr = do
   lenptr <- snd <$> getArrayLenPtr arr
@@ -361,7 +370,7 @@ emit i = withCurrent (modifyBlock appendInstr)
       | otherwise = BlockBuilder ix (i:is) t
 
 unassign :: Assigned a -> a
-unassign (_ := a) = a
+unassign (_ := a)       = a
 unassign (NoAssigned a) = a
 
 emitVoid :: MonadState CS m => Instruction -> m ()
@@ -392,7 +401,8 @@ bytePointerType = Pointer charType
 -- | Returns the size in bytes.
 --
 -- Does not work for arrays because we always store 0 sized arrays although they
--- have more elements. [0 x int64]
+-- have more elements. e.g. [0 x int64]. Use pointers to arrays to avoid this
+-- problem.
 sizeof :: Type -> Int
 sizeof t
   | t == int64Type = 8
@@ -423,7 +433,7 @@ arrayOfBaseType bt ndims
 arrayElementType :: Type -> Type
 arrayElementType (Pointer (Struct [ix, Array 0 t]))
   | ix == int64Type = t
-arrayElementType t = error $ "wrong type : " ++ show t
+arrayElementType t = error $ "wrong array type : " ++ show t
 
 stringType :: Type
 stringType = Pointer charType
@@ -432,49 +442,49 @@ boolType :: Type
 boolType = IntegerType 1
 
 fadd :: MonadState CS m => Value -> Value -> m Value
-fadd a b = res (FAdd DoubleType a b)
+fadd a b = assign (FAdd DoubleType a b)
 
 fsub :: MonadState CS m => Value -> Value -> m Value
-fsub a b = res (FSub DoubleType a b)
+fsub a b = assign (FSub DoubleType a b)
 
 add :: MonadState CS m => Value -> Value -> m Value
-add a b = res (Add int64Type a b)
+add a b = assign (Add int64Type a b)
 
 sub :: MonadState CS m => Value -> Value -> m Value
-sub a b = res (Sub int64Type a b)
+sub a b = assign (Sub int64Type a b)
 
 mul :: MonadState CS m => Value -> Value -> m Value
-mul a b = res (Mul int64Type a b)
+mul a b = assign (Mul int64Type a b)
 
 fmul :: MonadState CS m => Value -> Value -> m Value
-fmul a b = res (FMul DoubleType a b)
+fmul a b = assign (FMul DoubleType a b)
 
 sdiv :: MonadState CS m => Value -> Value -> m Value
-sdiv a b = res (SDiv int64Type a b)
+sdiv a b = assign (SDiv int64Type a b)
 
 fdiv :: MonadState CS m => Value -> Value -> m Value
-fdiv a b = res (FDiv DoubleType a b)
+fdiv a b = assign (FDiv DoubleType a b)
 
 srem :: MonadState CS m => Value -> Value -> m Value
-srem a b = res (SRem int64Type a b)
+srem a b = assign (SRem int64Type a b)
 
 land :: MonadState CS m => Type -> Value -> Value -> m Value
-land t a b = res (And t a b)
+land t a b = assign (And t a b)
 
 lor :: MonadState CS m => Type -> Value -> Value -> m Value
-lor t a b = res (Or t a b)
+lor t a b = assign (Or t a b)
 
 lxor :: MonadState CS m => Type -> Value -> Value -> m Value
-lxor t a b = res (Xor t a b)
+lxor t a b = assign (Xor t a b)
 
 call :: MonadState CS m => Type -> String -> [(Type, Value)] -> m (Type, Value)
-call t f args = (t, ) <$> res (Call t f args)
+call t f args = (t, ) <$> assign (Call t f args)
 
 icmp :: MonadState CS m => IComparison -> Type -> Value -> Value -> m (Type, Value)
-icmp cmp ty a b = (boolType, ) <$> res (ICmp cmp ty a b)
+icmp cmp ty a b = (boolType, ) <$> assign (ICmp cmp ty a b)
 
 fcmp :: MonadState CS m => FComparison -> Type -> Value -> Value -> m (Type, Value)
-fcmp cmp ty a b = (boolType, ) <$> res (FCmp cmp ty a b)
+fcmp cmp ty a b = (boolType, ) <$> assign (FCmp cmp ty a b)
 
 br :: MonadState CS m => Label -> m ()
 br l = closeCurrentBlock (Br l)
@@ -492,32 +502,38 @@ retVoid :: MonadState CS m => m ()
 retVoid = closeCurrentBlock RetVoid
 
 select :: MonadState CS m => Value -> (Type, Value) -> (Type, Value) -> m Value
-select c (t1, v1) (t2, v2) = res (Select boolType c t1 v1 t2 v2)
+select c (t1, v1) (t2, v2) = assign (Select boolType c t1 v1 t2 v2)
 
 phi :: MonadState CS m => Type -> [(Value, Label)] -> m (Type, Value)
-phi t assocs = (t, ) <$> res (Phi t assocs)
+phi t assocs = (t, ) <$> assign (Phi t assocs)
 
 unreachable :: MonadState CS m => m ()
 unreachable = emitVoid Unreachable
 
 getelementptr :: MonadState CS m => Type -> Value -> Int -> Int -> m Value
-getelementptr ty ptr ix1 ix2 = res (
+getelementptr ty ptr ix1 ix2 = assign (
   Getelementptr ty ptr
     int32Type (IntLit ix1) int32Type (IntLit ix2))
 
-getelementptrix :: MonadState CS m =>
-  Type -> Value -> Int -> Int -> Type -> Value -> m (Type, Value)
-getelementptrix typtrarr ptr ix1 ix2 t3 ix3 = (Pointer (arrayElementType typtrarr), )
-  <$> res (
-  Getelementptrix (unPointer typtrarr) typtrarr ptr int32Type (IntLit ix1) int32Type (IntLit ix2)
-  t3 ix3)
+-- getelementptrix :: MonadState CS m =>
+--   (Type, Value) -> Int -> Int -> Type -> Value -> m (Type, Value)
+-- getelementptrix (typtrarr, ptr) ix1 ix2 t3 ix3 = (Pointer (arrayElementType typtrarr), )
+--   <$> assign (Getelementptrix (unPointer typtrarr) typtrarr ptr
+--               int32Type (IntLit ix1) int32Type (IntLit ix2) t3 ix3)
 
+getelementptrix :: MonadState CS m =>
+  (Type, Value) -> Int -> Int -> (Type, Value) -> m (Type, Value)
+getelementptrix (tyarr, arr) ix1 ix2 (t3, ix3) = (Pointer (arrayElementType tyarr), )
+  <$> assign (Getelementptrix (unPointer tyarr) tyarr arr
+              int32Type (IntLit ix1) int32Type (IntLit ix2) t3 ix3)
+
+unPointer :: Type -> Type
 unPointer (Pointer t) = t
-unPointer _ = error $ "unpointer"
+unPointer _           = error "unpointer"
 
 -- | YOLO type cast. I only use it for malloc/calloc
 bitcast :: MonadState CS m => (Type, Value) -> Type -> m (Type, Value)
-bitcast (t1, v1) t2 = (t2, ) <$> res (Bitcast t1 v1 t2)
+bitcast (t1, v1) t2 = (t2, ) <$> assign (Bitcast t1 v1 t2)
 
 verbatim :: MonadState CS m => String -> m ()
 verbatim = emitVoid . Verbatim
@@ -525,8 +541,8 @@ verbatim = emitVoid . Verbatim
 newLocal :: MonadState CS m => m Value
 newLocal = LVar <$> label
 
-res :: MonadState CS m => Instruction -> m Value
-res i = do
+assign :: MonadState CS m => Instruction -> m Value
+assign i = do
   r <- newLocal
   emit (r := i)
   return r

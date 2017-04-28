@@ -40,7 +40,7 @@ $(docDir)/javalette.pdf: $(docDir)/javalette.org
 
 .PHONY: test
 test: $(jlc) $(libDir)/runtime.bc
-	cd $(testerDir) &&	stack exec runhaskell --resolver=$(resolver) $(package-flags) -- Grade.hs $(projRootDir) -s $(jlcName) -b LLVM
+	cd $(testerDir) &&	stack exec runhaskell --resolver=$(resolver) $(package-flags) -- Grade.hs $(projRootDir) -s $(jlcName) -b LLVM -x arrays1
 
 .PHONY: test1
 test1: $(jlc) $(libDir)/runtime.bc

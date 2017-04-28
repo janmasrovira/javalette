@@ -9,14 +9,12 @@ module Javalette.CodeGenerator (codeGen) where
 import           Control.Monad.Reader
 import           Control.Monad.State
 import           Control.Monad.Writer
-import           Data.Bifunctor
+import           Data.List.Extra
 import qualified Data.Map                       as Map
 
-import           Extra
 import           Javalette.Grammar.AbsJavalette
 import           Javalette.TypeChecker          (reachRet, staticEvalBool,
-                                                 unArrayDim, unArrayIx,
-                                                 unArrayType)
+                                                 unArrayDim, unArrayIx)
 import           LLVM.Gen                       as IR
 import qualified LLVM.IR                        as IR
 
@@ -53,7 +51,7 @@ codeGen p@(Prog ds) = execLS $ do
 -- | Collects all string literals in a program. String literals can only appear
 -- in printString(str).
 collectStrings :: Program -> [String]
-collectStrings (Prog ds) = concatMap godef ds
+collectStrings (Prog ds) = nubOrd $ concatMap godef ds
   where
     godef (FnDef _ _ _ (Block s)) = concatMap gostm s
     gostm s = case s of
@@ -132,15 +130,10 @@ genStmts (s:ss) = case s of
       ret ty res
     gass lhs e =
       case lhs of
-        LhsIdent (Ident var) -> gassvar var
+        LhsIdent (Ident var) -> genExp' e >>= storeToVar var
         LhsArray (Ident var) (map unArrayIx -> eixs) -> do
           ixs <- mapM genExp eixs
-          re <- genExp' e
-          storeArrayElem var ixs re
-       where
-         gassvar var = do
-           res <- genExp' e
-           storeToVar var res
+          genExp' e >>= storeArrayVarElem var ixs
     gcondelse c t f
      | Just False <- sc = withScope (genStmts [f])
      | Just True <- sc = withScope (genStmts [t])
@@ -260,15 +253,28 @@ genExp e = case e of
   EString str           -> getStringPtr str
   EArrInit t ixs        -> garrini t (map unArrayDim ixs)
   ELength a             -> genExp a >>= loadArrayLen
-  EArrIx e ixs          -> garrix e ixs
+  EArrIx a ixs          -> garrix a ixs
   where
     grel a rel b = do
       (ty, ra) <- genExp a
       rb <- genExp' b
       let icmp' r = icmp r ty ra rb
           fcmp' r = fcmp r ty ra rb
-          irrel = mapRelOp rel ty
+          irrel = mapRelOp ty
       either icmp' fcmp' irrel
+        where
+          mapRelOp :: IR.Type -> Either IR.IComparison IR.FComparison
+          mapRelOp ty = case rel of
+            LTH -> sel (IR.SLT, IR.OLT)
+            LE  -> sel (IR.SLE, IR.OLE)
+            GTH -> sel (IR.SGT, IR.OGT)
+            GE  -> sel (IR.SGE, IR.OGE)
+            EQU -> sel (IR.Eq, IR.OEq)
+            NE  -> sel (IR.NotEq, IR.ONE)
+            where sel
+                    | IR.IntegerType _ <- ty = Left . fst
+                    | IR.DoubleType <- ty = Right . snd
+                    | otherwise = error $ "cannot compare things of type " ++ show ty
     gneg a = do
       (ty, re) <- genExp a
       let z = zero ty
@@ -328,18 +334,6 @@ genExp e = case e of
       if
         | retty == voidType -> error "void expression"
         | otherwise         -> call retty fun rargs
-    mapRelOp :: RelOp -> IR.Type -> Either IR.IComparison IR.FComparison
-    mapRelOp rel ty = case rel of
-      LTH -> sel (IR.SLT, IR.OLT)
-      LE  -> sel (IR.SLE, IR.OLE)
-      GTH -> sel (IR.SGT, IR.OGT)
-      GE  -> sel (IR.SGE, IR.OGE)
-      EQU -> sel (IR.Eq, IR.OEq)
-      NE  -> sel (IR.NotEq, IR.ONE)
-      where sel
-              | IR.IntegerType _ <- ty = Left . fst
-              | IR.DoubleType <- ty = Right . snd
-              | otherwise = error $ "cannot compare things of type " ++ show ty
     -- | Returns a pointer to an allocated array in the heap
     garrini (mapType -> basetype) dims =
       allocateArray (arrayOfBaseType basetype (length dims)) dims
