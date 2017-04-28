@@ -14,7 +14,7 @@ import qualified Data.Map                       as Map
 
 import           Javalette.Grammar.AbsJavalette
 import           Javalette.TypeChecker          (reachRet, staticEvalBool,
-                                                 unArrayDim, unArrayIx)
+                                                 unArrayIx)
 import           LLVM.Gen                       as IR
 import qualified LLVM.IR                        as IR
 
@@ -54,12 +54,13 @@ collectStrings :: Program -> [String]
 collectStrings (Prog ds) = nubOrd $ concatMap godef ds
   where
     godef (FnDef _ _ _ (Block s)) = concatMap gostm s
-    gostm s = case s of
+    gostm stm = case stm of
       BStmt (Block ss) -> concatMap gostm ss
       Cond _ s         -> gostm s
       CondElse _ a b   -> concatMap gostm [a, b]
       While _ s        -> gostm s
       SExp e           -> goexp e
+      SIter _ _ _ s    -> gostm s
       _                -> []
     goexp e = case e of
       EApp _ [EString s] -> [s]
@@ -251,7 +252,7 @@ genExp e = case e of
   EAnd a b              -> glorand True a b
   EOr a b               -> glorand False a b
   EString str           -> getStringPtr str
-  EArrInit t ixs        -> garrini t (map unArrayDim ixs)
+  EArrInit t ixs        -> garrini t (map unArrayIx ixs)
   ELength a             -> genExp a >>= loadArrayLen
   EArrIx a ixs          -> garrix a ixs
   where
@@ -335,7 +336,8 @@ genExp e = case e of
         | retty == voidType -> error "void expression"
         | otherwise         -> call retty fun rargs
     -- | Returns a pointer to an allocated array in the heap
-    garrini (mapType -> basetype) dims =
+    garrini (mapType -> basetype) edims = do
+      dims <- mapM genExp edims
       allocateArray (arrayOfBaseType basetype (length dims)) dims
     garrix a (map unArrayIx -> eixs) = do
       ixs <- mapM genExp eixs

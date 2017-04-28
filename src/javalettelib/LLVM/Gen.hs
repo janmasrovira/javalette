@@ -159,7 +159,7 @@ defineStrings strs = do
 
 getStringPtr :: (MonadState CS m, MonadReader GlobalEnv m) => String -> m (Type, Value)
 getStringPtr str = do
-  (arrTy, var) <- fromJust . Map.lookup str <$> asks _strTable
+  (arrTy, var) <- fromMaybe (error $ "did not find string " ++ str) . Map.lookup str <$> asks _strTable
   (stringType, ) <$> getelementptr arrTy var 0 0
 
 
@@ -248,10 +248,10 @@ withScope :: MonadState CS m => m a -> m a
 withScope ma = pushScope >> ma <* popScope
 
 -- | Returns the pointer to the declared variable.
-declareVar :: MonadState CS m => Type -> String -> m Value
+declareVar :: MonadState CS m => Type -> String -> m (Type, Value)
 declareVar ty var = do
   ptr <- alloca1 ty
-  insertVarToTable ty var ptr
+  insertVarToTable ty var (snd ptr)
   return ptr
 
 insertVarToTable :: MonadState CS m => Type -> String -> Value -> m ()
@@ -263,11 +263,11 @@ insertVarToTable ty var ptr = do
 bindArg :: MonadState CS m => Type -> String -> Value -> m ()
 bindArg = insertVarToTable
 
-alloca1 :: MonadState CS m => Type -> m Value
-alloca1 t = assign (Alloca1 t)
+alloca1 :: MonadState CS m => Type -> m (Type, Value)
+alloca1 t = (Pointer t, ) <$> assign (Alloca1 t)
 
-store :: MonadState CS m => Type -> Value -> Value -> m ()
-store ty val ptr = emitVoid (Store ty val (Pointer ty) ptr)
+store :: MonadState CS m => (Type, Value) -> Value -> m ()
+store (ty, val) ptr = emitVoid (Store ty val (Pointer ty) ptr)
 
 -- %l = load i64* %ptr ; ptr has type i64*, returns (i64, %l)
 load :: MonadState CS m => Type -> Value -> m (Type, Value)
@@ -284,7 +284,7 @@ lookupVar var = do
 storeToVar :: MonadState CS m => String -> Value -> m ()
 storeToVar var val = do
   (tyVar, ptr) <- lookupVar var
-  store tyVar val ptr
+  store (tyVar, val) ptr
 
 loadVar :: MonadState CS m => String -> m (Type, Value)
 loadVar var = do
@@ -305,7 +305,7 @@ storeArrayVarElem var is val = do
 storeArrayElem :: MonadState CS m => (Type, Value) -> [(Type, Value)] -> Value -> m ()
 storeArrayElem tptr is val = do
   (Pointer telem, ptrelem) <- getArrayElemPtr tptr is
-  store telem val ptrelem
+  store (telem, val) ptrelem
 
 
 -- | It calculates the pointer to an element of an array. It only loads data
@@ -327,28 +327,52 @@ getArrayElemPtr arr is = case is of
     -- NOTE: index 1 is the index to the actual array in the struct {i64, [0xt]}
 
 -- | (arrayOfType telem, %val) -> [(int64, %dim)] -> ((arrayOfType telem), %ptr)
-allocateArray :: MonadState CS m => Type -> [Int] -> m (Type, Value)
+allocateArray :: MonadState CS m => Type -> [(Type, Value)] -> m (Type, Value)
 allocateArray _ [] = error "impossible"
 allocateArray tyarr (dim:ds) = do
-  bytesptr <- callMalloc (8 + dim * sizeof telem)
-  res <- bitcast bytesptr tyarr
-  lenptr <- snd <$> getArrayLenPtr res
-  store int64Type (IntLit dim) lenptr
-  sequence_ [ fmap snd (allocateArray telem ds)
-            >>= storeArrayElem res [(int64Type, IntLit i)]
-            | not (null ds), i <- [0..dim - 1] ]
-  return res
+  numArrBytes <- mul (IntLit (sizeof telem)) (snd dim)
+  totalBytes <- add (IntLit 8) numArrBytes
+
+  bytesptr <- callMalloc (int64Type, totalBytes)
+  newArr <- bitcast bytesptr tyarr
+  lenptr <- snd <$> getArrayLenPtr newArr
+  store dim lenptr
+  unless (null ds) $ do
+    lcond <- label' "cond"
+    lbody <- label' "body"
+    lend <- label' "endwhile"
+    (Pointer tint, ptrix) <- alloca1 int64Type
+    store (tint, IntLit 0) ptrix -- i = 0;
+    br lcond
+
+    startBlock lcond
+    rix <- load tint ptrix
+    rc <- snd <$> icmp SLT tint (snd rix) (snd dim) -- while (i < length)
+    brCond rc lbody lend
+
+    startBlock lbody
+    fmap snd (allocateArray telem ds) >>= storeArrayElem newArr [rix] -- a[i] = new ...
+    rix1 <- add (snd rix) (IntLit 1) -- i++;
+    store (tint, rix1) ptrix
+    br lcond
+
+    startBlock lend
+
+  -- sequence_ [ fmap snd (allocateArray telem ds)
+  --           >>= storeArrayElem newArr [(int64Type, IntLit i)]
+  --           | not (null ds), i <- [0..dim - 1] ]
+  return newArr
   where telem = arrayElementType tyarr
 
 -- | Allocates the given number of bytes and sets them to 0.
-callCalloc :: MonadState CS m => Int -> m (Type, Value)
+callCalloc :: MonadState CS m => (Type, Value) -> m (Type, Value)
 callCalloc bytes =
   call bytePointerType "mycalloc"
-  [(int64Type, IntLit 1), (int64Type, IntLit bytes)]
+  [(int64Type, IntLit 1), bytes]
 
 -- | Allocates the given number of bytes.
-callMalloc :: MonadState CS m => Int -> m (Type, Value)
-callMalloc bytes = call bytePointerType allocfun [(int64Type, IntLit bytes)]
+callMalloc :: MonadState CS m => (Type, Value) -> m (Type, Value)
+callMalloc bytes = call bytePointerType allocfun [bytes]
   where
     allocfun = "mymalloc"
 

@@ -294,9 +294,9 @@ inferExpr e' = case e' of
     if isArrayType ta
       then return Int
       else errNoArray a
-  EArrInit t (map unArrayDim -> dims) -> do
+  EArrInit t (map unArrayIx -> dims) -> do
     when (isArrayType t) (errGeneric "expected non-array type")
-    when (any (<=0) dims) (errGeneric "dimensions must be positive")
+    mapM_ (checkExpr Int) dims
     return $ iteratek (length dims) Array t
   EArrIx e (map unArrayIx -> eixs) -> do
     te <- inferExpr e
@@ -345,9 +345,6 @@ isOverloaded x = case x of
 
 isArrayType :: Type -> Bool
 isArrayType = isJust . unArrayType
-
-unArrayDim :: ArrayDim -> Int
-unArrayDim (ArrDim i) = fromInteger i
 
 unArrayIx :: ArrayIx -> Expr
 unArrayIx (ArrIx e) = e
