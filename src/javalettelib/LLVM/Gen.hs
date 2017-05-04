@@ -330,8 +330,10 @@ getArrayElemPtr arr is = case is of
 allocateArray :: MonadState CS m => Type -> [(Type, Value)] -> m (Type, Value)
 allocateArray _ [] = error "impossible"
 allocateArray tyarr (dim:ds) = do
+
   numArrBytes <- mul (IntLit (sizeof telem)) (snd dim)
-  totalBytes <- add (IntLit 8) numArrBytes
+  totalBytes <- add (IntLit (sizeof int64Type)) numArrBytes
+  -- totalBytes = 8 + dim * sizeof element. The 8 bytes are for the length.
 
   bytesptr <- callMalloc (int64Type, totalBytes)
   newArr <- bitcast bytesptr tyarr

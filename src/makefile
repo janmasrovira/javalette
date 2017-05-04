@@ -11,6 +11,8 @@ handinDir=$(projRootDir)/handin
 handinContents=src doc lib
 jlcName=jlc
 jlc=$(projRootDir)/$(jlcName)
+backend=-b LLVM
+extensions=-x arrays1 -x arrays2
 hsFiles=$(shell find $(srcDir) -type f -name '*.hs')
 resolver=lts-8.8 # used for target 'test'
 
@@ -40,7 +42,7 @@ $(docDir)/javalette.pdf: $(docDir)/javalette.org
 
 .PHONY: test
 test: $(jlc) $(libDir)/runtime.bc
-	cd $(testerDir) &&	stack exec runhaskell --resolver=$(resolver) $(package-flags) -- Grade.hs $(projRootDir) -s $(jlcName) -b LLVM -x arrays1 -x arrays2
+	cd $(testerDir) &&	stack exec runhaskell --resolver=$(resolver) $(package-flags) -- Grade.hs $(projRootDir) -s $(jlcName) $(backend) $(extensions)
 
 .PHONY: test1
 test1: $(jlc) $(libDir)/runtime.bc
@@ -55,7 +57,7 @@ clean:
 pack:
 	rm -rf $(handinDir) && mkdir -p $(handinDir)
 	cd $(projRootDir) && tar --exclude-from=.tarignore -czf handin/partX-Y.tar.gz $(handinContents)
-	cd $(testerDir) && stack exec runhaskell --resolver=$(resolver) $(package-flags) -- Grade.hs $(projRootDir)/handin -s $(jlcName)
+	cd $(testerDir) && stack exec runhaskell --resolver=$(resolver) $(package-flags) -- Grade.hs $(projRootDir)/handin -s $(jlcName) $(backend) $(extensions)
 	cd $(handinDir) && rm -rf graderTestSuite $(jlcName) $(handinContents)
 
 # Debug

@@ -33,3 +33,7 @@
    /else/ is paired with the second /if/ because =happy= resolves shift-reduce
    conflicts by shifting. Since pairing the /else/ with the most recent /if/ is
    the desired behavior, it is common to leave this conflict unresolved.
+* Extensions
+  The following extensions have been implemented and added to the language:
+  1. Arrays.
+  2. Multidimensional arrays.
