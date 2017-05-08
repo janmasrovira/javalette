@@ -22,3 +22,4 @@ doc/javalette.tex
 .tarignore
 doc/javalette.org
 doc/_minted*
+src/happy-info.txt

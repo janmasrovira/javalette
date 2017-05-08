@@ -26,7 +26,7 @@ $(gramDir)/ParJavalette.y $(gramDir)/LexJavalette.x: $(jvlDir)/Javalette.cf
 	rm $(gramDir)/SkelJavalette.hs $(gramDir)/TestJavalette.hs $(gramDir)/DocJavalette.txt
 
 $(gramDir)/ParJavalette.hs: $(gramDir)/ParJavalette.y
-	happy -gca $<
+	happy --info=happy-info.txt -gca $<
 
 $(gramDir)/LexJavalette.hs: $(gramDir)/LexJavalette.x
 	alex -g $<
@@ -51,7 +51,7 @@ test1: $(jlc) $(libDir)/runtime.bc
 
 .PHONY: clean
 clean:
-	rm -rf $(jlc) $(gramDir) $(projRootDir)/graderTestSuite $(handinDir) $(libDir)/runtime.bc $(libDir)/runtime.ll
+	rm -rf $(jlc) $(gramDir) $(projRootDir)/graderTestSuite $(handinDir) $(libDir)/runtime.bc $(libDir)/runtime.ll $(rootDir)/happy-info.txt
 
 .PHONY: pack
 pack:
