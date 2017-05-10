@@ -6,11 +6,21 @@ Prog.   Program ::= [TopDef] ;
 
 FnDef.	   TopDef ::= Type Ident "(" [Arg] ")" Blk ;
 
+StructDef. TopDef ::= "struct" Ident "{" [DeclItem] "}" ";" ;
+
+TypeDef. TopDef ::= "typedef" "struct" Ident "*" Ident ;
+
 separator nonempty TopDef "" ;
 
-Argument.  Arg ::= Type Ident;
+Argument.  Arg ::= Type Ident ;
 
 separator  Arg "," ;
+
+DeclItem. DeclItem ::= Type [Ident] ";" ;
+
+separator DeclItem "" ;
+
+separator nonempty Ident "," ;
 
 -- statements ----------------------------------------------
 
@@ -30,7 +40,7 @@ Init.      Item ::= Ident "=" Expr ;
 
 separator nonempty Item "," ;
 
-Ass.       Stmt ::= Lhs "=" Expr  ";" ;
+Ass.       Stmt ::= Lhs Expr  ";" ;
 
 Incr.      Stmt ::= Ident "++"  ";" ;
 
@@ -52,35 +62,46 @@ SIter. Stmt ::= "for" "(" Type Ident ":" Expr ")" Stmt ;
 
 -- LHS -----------------------------------------------------
 
-LhsIdent. Lhs ::= Ident ;
+LhsIdent. Lhs1 ::= Ident "=" ;
 
-LhsArray. Lhs ::= Ident [ArrayIx] ;
+LhsArray.  Lhs1 ::= Ident [ArrayIx] "=" ;
+
+_.    Lhs ::= Lhs1 ;
+
+LhsPtr.   Lhs ::= Lhs1 "->" Ident "=" ;
 
 -- Types ---------------------------------------------------
 
-Int.       Type ::= "int" ;
+Int.      Type ::= "int" ;
 
-Double.      Type ::= "double" ;
+Double.   Type ::= "double" ;
 
-Bool.      Type ::= "boolean" ;
+Bool.     Type ::= "boolean" ;
 
-Void.      Type ::= "void" ;
+Void.     Type ::= "void" ;
 
-String.    Type ::= "string" ;
+String.   Type ::= "string" ;
 
-Array. Type ::= Type "[]" ;
+Array.    Type ::= Type "[]" ;
+
+CustomTy. Type ::= Ident ;
 
 -- Expressions ---------------------------------------------
+
 
 EVar.      Expr7 ::= Ident ;
 
 ELitInt.   Expr7 ::= Integer ;
 
-ELitDouble.  Expr7 ::= Double;
+ELitDouble. Expr7 ::= Double;
 
 ELitTrue.  Expr7 ::= "true" ;
 
 ELitFalse. Expr7 ::= "false" ;
+
+ENew.      Expr7 ::= "new" Type ;
+
+ENullPtr.  Expr7 ::= "(" Type ")null" ;
 
 EApp.      Expr7 ::= Ident "(" [Expr] ")" ;
 
@@ -90,7 +111,9 @@ ELength.   Expr7 ::= Expr7 "." "length" ;
 
 EArrIx.    Expr7 ::= Expr7 [ArrayIx] ;
 
-EArrInit. Expr7 ::= "new" Type [ArrayIx] ;
+EArrInit.  Expr7 ::= "new" Type [ArrayIx] ;
+
+EDeref.    Expr6 ::= Expr6 "->" Ident ;
 
 Neg.       Expr5 ::= "-" Expr7 ;
 
