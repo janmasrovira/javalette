@@ -68,7 +68,7 @@ Void.      Type ::= "void" ;
 
 String.    Type ::= "string" ;
 
-Array. Type ::= Type "[" "]" ;
+Array. Type ::= Type "[]" ;
 
 -- Expressions ---------------------------------------------
 
