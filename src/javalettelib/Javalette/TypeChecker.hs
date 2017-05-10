@@ -25,6 +25,9 @@ data Error =
  | WrongArgs Ident [[Type]] [Type]
  | MissingReturn Ident
  | ExpectedArray Expr
+ | DupTypedef Ident
+ | DupField Ident
+ | DupStructDef Ident
  | GenericError String
  deriving (Show)
 
@@ -32,9 +35,18 @@ type VarTable = [Map Ident Type]
 type VarLookup = Ident -> Maybe Type
 type TypeSignature = ([Type], Type)
 type FunTable = Map Ident TypeSignature
+type StructTable = Map Ident (Map Ident Type)
+type TypedefTable = Map Ident Type
 type Level = Int
+
+-- | static env
+data DefsTable = DefsTable {
+  _funtable      :: FunTable
+  , _structtable :: StructTable
+  }
+
 data Env = Env {
-  _funtable    :: FunTable
+  _defstable   :: DefsTable
   , _varlookup :: VarLookup
   }
 
@@ -47,8 +59,23 @@ predefinedFunTable = Map.fromList [
   , (Ident "printString", ([String], Void))
   ]
 
+predefinedDefsTable :: DefsTable
+predefinedDefsTable = DefsTable {
+  _funtable = predefinedFunTable
+  , _structtable = mempty
+  }
+
 errDupFunDef :: MonadError Error m => Ident -> m a
 errDupFunDef = throwError . DupFunDef
+
+errDupField :: MonadError Error m => Ident -> m a
+errDupField = throwError . DupField
+
+errDupStructDef :: MonadError Error m => Ident -> m a
+errDupStructDef = throwError . DupStructDef
+
+errDupTypedef :: MonadError Error m => Ident -> m a
+errDupTypedef = throwError . DupTypedef
 
 errDupVarDef :: MonadError Error m => Ident -> m a
 errDupVarDef = throwError . DupVarDef
@@ -81,20 +108,46 @@ errMissingRet = throwError . MissingReturn
 errGeneric :: MonadError Error m => String -> m a
 errGeneric = throwError . GenericError
 
-
 argType :: Arg -> Type
 argType (Argument t _) = t
 
 -- | Scans the types of all definitions.
-buildFunTable :: MonadError Error m => Program -> m FunTable
-buildFunTable (Prog ds) = foldM addDef predefinedFunTable ds
+buildDefsTable :: forall m. MonadError Error m => Program -> m DefsTable
+buildDefsTable (Prog ds) = foldM addDef predefinedDefsTable ds
   where
-    addDef t (FnDef ty name args _) =
-      case insertLookup name signature t of
-        (Nothing, t') -> return t'
-        _             -> errDupFunDef name
-      where
-        signature = (map argType args, ty)
+    addDef defstbl def =
+      case def of
+        FnDef ty name args _ ->
+          case insertLookup name signature (_funtable defstbl) of
+            (Nothing, t') -> return defstbl {_funtable = t'}
+            _             -> errDupFunDef name
+          where
+            signature = (map argType args, ty)
+        TypeDef alias realty -> return defstbl
+        StructDef name items -> do
+          when (name `Map.member` _structtable defstbl) (errDupStructDef name)
+          structInfo <- foldM addItem mempty items
+          return defstbl {_structtable = Map.insert name structInfo (_structtable defstbl)}
+            where
+              addItem t (DeclItem ty idents) = foldM (addField ty) t idents
+              addField :: Type -> Map Ident Type -> Ident -> m (Map Ident Type)
+              addField ty t ident =
+                case insertLookup ident ty t of
+                  (Nothing, t') -> return t'
+                  _             -> errDupField ident
+
+-- TODO: add support for transitive typedefs.
+buildTypedefsTable :: MonadError Error m => Program -> m (Map Ident Type)
+buildTypedefsTable (Prog ds) = foldM addTypedef mempty ds
+  where
+    addTypedef tbl def =
+      case def of
+        TypeDef alias realty -> do
+          when (alias == realty) (errGeneric "typedef loop")
+          case insertLookup alias (Pointer (CustomTy realty)) tbl of
+            (Nothing, t') -> return t'
+            _             -> errGeneric "duplicated alias definition"
+        _ -> return tbl
 
 -- | Add a variable to the table.
 addVar :: (MonadState VarTable m, MonadError Error m) => Ident -> Type -> m ()
@@ -115,30 +168,34 @@ varLookup = do
 
 -- | Checks that a program is type-correct.
 checkProgram :: MonadError Error m => Program -> m ()
-checkProgram p@(Prog ds) = do
-  ft <- buildFunTable p
-  runReaderT (checkMain >> mapM_ checkDef ds) ft
+checkProgram p0 = do
+  typedefstbl <- buildTypedefsTable p0
+  let p1@(Prog ds) = substAlias typedefstbl p0
+  ft1 <- buildDefsTable p1
+  runReaderT (checkMain >> mapM_ checkDef ds) ft1
 
 -- | Checks that the main function is defined.
-checkMain :: (MonadReader FunTable m, MonadError Error m) => m ()
+checkMain :: (MonadReader DefsTable m, MonadError Error m) => m ()
 checkMain = do
-  ft <- ask
+  ft <- asks _funtable
   case Map.lookup mainFun ft of
     Just ([], Int) -> return ()
     _              -> errMainNotDef
   where mainFun = Ident "main"
 
 -- | Checks that a definition is type-correct.
-checkDef :: forall m. (MonadReader FunTable m, MonadError Error m) => TopDef -> m ()
+checkDef :: forall m. (MonadReader DefsTable m, MonadError Error m) => TopDef -> m ()
 checkDef (FnDef ret fun args (Block s)) = do
   void $ runStateT (mapM_ addArg args >> checkStmts ret s) [mempty]
   unless (ret == Void) (checkReachRet fun s)
     where
       addArg :: forall m. (MonadError Error m, MonadState VarTable m) => Arg -> m ()
       addArg (Argument t var) = addVar var t
+checkDef TypeDef{} = return ()
+checkDef StructDef{} = return ()
 
 -- | Checks that a sequence of statements are type-correct.
-checkStmts :: (MonadState VarTable m, MonadReader FunTable m, MonadError Error m) => Type -> [Stmt] -> m ()
+checkStmts :: (MonadState VarTable m, MonadReader DefsTable m, MonadError Error m) => Type -> [Stmt] -> m ()
 checkStmts ret = mapM_ (checkStmt ret)
 
 -- | Checks that each branch has a return.
@@ -164,7 +221,8 @@ staticEvalBool e = case e of
   _         -> Nothing
 
 -- | Checks that a statement is type-correct.
-checkStmt :: forall m. (MonadState VarTable m, MonadReader FunTable m, MonadError Error m) => Type -> Stmt -> m ()
+checkStmt :: forall m. (MonadState VarTable m, MonadReader DefsTable m, MonadError Error m)
+  => Type -> Stmt -> m ()
 checkStmt ret stmt = void $ go stmt
   where
     go :: Stmt -> m ()
@@ -247,10 +305,47 @@ checkExpr texpected e = do
 lookupVarType :: MonadError Error m => VarLookup -> Ident -> m Type
 lookupVarType vl var = maybe (errVarNotDef var) return (vl var)
 
+-- | Substitutes typedef aliases with their real type.
+substAlias :: TypedefTable -> Program -> Program
+substAlias tbl (Prog ds) = Prog (map godef ds)
+  where
+    godef d = case d of
+      TypeDef{} -> d
+      FnDef t name args blk -> FnDef (got t) name (map goarg args) (goblk blk)
+      StructDef name items -> StructDef name (map goitem items)
+    goitem :: DeclItem -> DeclItem
+    goitem (DeclItem ty idents) = DeclItem (got ty) idents
+    goblk :: Blk -> Blk
+    goblk (Block ss) = Block (map gostm ss)
+    goarg :: Arg -> Arg
+    goarg (Argument t i) = Argument (got t) i
+    gostm :: Stmt -> Stmt
+    gostm s = case s of
+      Decl ty items  -> Decl (got ty) items
+      SIter ty i e s -> SIter (got ty) i e (gostm s)
+      BStmt blk      -> BStmt (goblk blk)
+      Cond e s       -> Cond e (gostm s)
+      CondElse e a b -> CondElse e (gostm a) (gostm b)
+      While e s      -> While e (gostm s)
+      Empty          -> s
+      Ass{}          -> s
+      Incr{}         -> s
+      Decr{}         -> s
+      VReturn{}      -> s
+      Return{}       -> s
+      SExp{}         -> s
+      -- here I prefer to to use a wildcard pattern in case I add more nodes to the AST.
+    got :: Type -> Type
+    got ty@(CustomTy iden) = fromMaybe ty (Map.lookup iden tbl)
+    got ty                 = ty
+
 lookupLhsType :: MonadError Error m => VarLookup -> Lhs -> m Type
 lookupLhsType vl lhs = case lhs of
   LhsIdent var     -> lookupVarType vl var
   LhsArray var ixs -> lookupIxArrayType vl var ixs
+  LhsPtr lhs field -> do
+    lhsty <- lookupLhsType vl lhs
+    undefined
 
 lookupIxArrayType :: (MonadError Error m) => VarLookup -> Ident -> [a] -> m Type
 lookupIxArrayType vl var ixs = do
@@ -274,7 +369,7 @@ inferExpr e' = case e' of
     vl <- asks _varlookup
     lookupVarType vl var
   EApp f e2 -> do
-    ft <- asks _funtable
+    ft <- asks (_funtable . _defstable)
     case Map.lookup f ft of
       Just (fargs, ret) -> do
         t2 <- mapM inferExpr e2

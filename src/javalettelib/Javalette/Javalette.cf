@@ -84,6 +84,9 @@ String.   Type ::= "string" ;
 
 Array.    Type ::= Type "[]" ;
 
+internal
+Pointer.  Type ::= Type ;
+
 CustomTy. Type ::= Ident ;
 
 -- Expressions ---------------------------------------------
