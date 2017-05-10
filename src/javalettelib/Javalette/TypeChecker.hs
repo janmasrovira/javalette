@@ -20,15 +20,19 @@ data Error =
  | DupVarDef Ident
  | VarNotDef Ident
  | MainNotDef
- | WrongType Type Expr Type -- expected expr found
+ | WrongTypeExpect Type Expr Type -- expected expr found
+ | WrongType Expr String
  | VoidRet
  | WrongArgs Ident [[Type]] [Type]
  | MissingReturn Ident
  | ExpectedArray Expr
+ | ExpectedPointerTy Type
  | DupTypedef Ident
  | DupField Ident
  | DupStructDef Ident
  | GenericError String
+ | FieldNotDef Ident
+ | StructNotDef Ident
  deriving (Show)
 
 type VarTable = [Map Ident Type]
@@ -83,6 +87,12 @@ errDupVarDef = throwError . DupVarDef
 errFunNotDef :: MonadError Error m => Ident -> m a
 errFunNotDef = throwError . FunNotDef
 
+errStructNotDef :: MonadError Error m => Ident -> m a
+errStructNotDef = throwError . StructNotDef
+
+errFieldNotDef :: MonadError Error m => Ident -> m a
+errFieldNotDef = throwError . FieldNotDef
+
 errMainNotDef :: MonadError Error m => m a
 errMainNotDef = throwError MainNotDef
 
@@ -93,11 +103,17 @@ errBadArgs :: MonadError Error m => Ident -> [[Type]] -> [Type] -> m a
 errBadArgs fun expected given =
   throwError (WrongArgs fun expected given)
 
-errWrongType :: MonadError Error m => Type -> Expr -> Type -> m a
-errWrongType expected e found = throwError (WrongType expected e found)
+errWrongTypeExpect :: MonadError Error m => Type -> Expr -> Type -> m a
+errWrongTypeExpect expected e found = throwError (WrongTypeExpect expected e found)
+
+errWrongType :: MonadError Error m => Expr -> String -> m a
+errWrongType expr msg = throwError (WrongType expr msg)
 
 errNoArray :: MonadError Error m => Expr -> m a
 errNoArray = throwError . ExpectedArray
+
+errNoPointer :: MonadError Error m => Type -> m a
+errNoPointer = throwError . ExpectedPointerTy
 
 errVoidRet :: MonadError Error m => m a
 errVoidRet = throwError VoidRet
@@ -240,7 +256,8 @@ checkStmt ret stmt = void $ go stmt
                       addVar var ty
         Ass var e -> do
           vl <- varLookup
-          ty <- lookupLhsType vl var
+          structs <- asks _structtable
+          ty <- lookupLhsType structs vl var
           chkExp ty e
         VReturn
           | ret == Void -> return ()
@@ -299,7 +316,7 @@ withNewLevel ma = pushLevel >> ma <* popLevel
 checkExpr :: (MonadReader Env m, MonadError Error m) => Type -> Expr -> m ()
 checkExpr texpected e = do
   t <- inferExpr e
-  unless (t == texpected) (errWrongType texpected e t)
+  unless (t == texpected) (errWrongTypeExpect texpected e t)
 
 -- | Lookup the type of a variable.
 lookupVarType :: MonadError Error m => VarLookup -> Ident -> m Type
@@ -334,24 +351,44 @@ substAlias tbl (Prog ds) = Prog (map godef ds)
       VReturn{}      -> s
       Return{}       -> s
       SExp{}         -> s
-      -- here I prefer to to use a wildcard pattern in case I add more nodes to the AST.
+      -- here I prefer to not use a wildcard pattern. In case I add more nodes
+      -- to the AST I'll get a warning.
     got :: Type -> Type
     got ty@(CustomTy iden) = fromMaybe ty (Map.lookup iden tbl)
     got ty                 = ty
 
-lookupLhsType :: MonadError Error m => VarLookup -> Lhs -> m Type
-lookupLhsType vl lhs = case lhs of
+lookupLhsType :: MonadError Error m => StructTable -> VarLookup -> Lhs -> m Type
+lookupLhsType structs vl lhs = case lhs of
   LhsIdent var     -> lookupVarType vl var
   LhsArray var ixs -> lookupIxArrayType vl var ixs
-  LhsPtr lhs field -> do
-    lhsty <- lookupLhsType vl lhs
-    undefined
+  LhsPtr var field -> do
+    varty <- lookupLhsType structs vl (LhsIdent var)
+    case varty of
+      Pointer (CustomTy struct) -> lookupFieldType structs struct field
+      t -> errNoPointer t
 
 lookupIxArrayType :: (MonadError Error m) => VarLookup -> Ident -> [a] -> m Type
 lookupIxArrayType vl var ixs = do
   t <- lookupVarType vl var
   let it = iteratekM (length ixs) unArrayType t
   maybe (errGeneric "wrong too many indices") return it
+
+lookupFieldType :: MonadError Error m => StructTable -> Ident -> Ident -> m Type
+lookupFieldType tbl struct field = do
+  s <- (lookupStruct tbl) struct
+  fromMaybe (errFieldNotDef field) (return <$> Map.lookup field s)
+
+checkField :: MonadError Error m => StructTable -> Ident -> Ident -> Type -> m ()
+checkField tbl struct field expectedty = do
+  t <- (lookupFieldType tbl) struct field
+  if t == expectedty
+    then return ()
+    else errGeneric "checkField"
+
+lookupStruct :: MonadError Error m => StructTable -> Ident -> m (Map Ident Type)
+lookupStruct t struct =
+  fromMaybe (errStructNotDef struct) (return <$> Map.lookup struct t)
+
 
 -- TODO: replace [a] for Int ??
 arrayElementType :: Type -> [a] -> Maybe Type
@@ -365,6 +402,10 @@ inferExpr e' = case e' of
   ELitInt _    -> return Int
   ELitDouble _ -> return Double
   EString _ -> return String
+  ENullPtr ty -> case ty of
+    Pointer{} -> return ty
+    _ -> errNoPointer ty
+  ENew ty -> return (Pointer ty)
   EVar var -> do
     vl <- asks _varlookup
     lookupVarType vl var
@@ -397,6 +438,12 @@ inferExpr e' = case e' of
     te <- inferExpr e
     mapM_ (checkExpr Int) eixs
     maybe (errGeneric "too many indices") return (arrayElementType te eixs)
+  EDeref e field -> do
+    te <- inferExpr e
+    structs <- asks (_structtable . _defstable)
+    case te of
+      Pointer (CustomTy structName) -> checkField structs structName field te >> return te
+      _ -> errWrongType e' "The type of the expression should be a pointer to a struct"
   where
     binBoolOp op e1 e2 = do
       t1 <- inferExpr e1

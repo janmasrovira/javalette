@@ -8,7 +8,7 @@ FnDef.	   TopDef ::= Type Ident "(" [Arg] ")" Blk ;
 
 StructDef. TopDef ::= "struct" Ident "{" [DeclItem] "}" ";" ;
 
-TypeDef. TopDef ::= "typedef" "struct" Ident "*" Ident ;
+TypeDef.   TopDef ::= "typedef" "struct" Ident "*" Ident ";" ;
 
 separator nonempty TopDef "" ;
 
@@ -62,13 +62,13 @@ SIter. Stmt ::= "for" "(" Type Ident ":" Expr ")" Stmt ;
 
 -- LHS -----------------------------------------------------
 
-LhsIdent. Lhs1 ::= Ident "=" ;
+LhsIdent.  Lhs1 ::= Ident ;
 
-LhsArray.  Lhs1 ::= Ident [ArrayIx] "=" ;
+LhsArray.  Lhs1 ::= Ident [ArrayIx] ;
 
-_.    Lhs ::= Lhs1 ;
+LhsPtr.    Lhs1 ::= Ident "->" Ident ;
 
-LhsPtr.   Lhs ::= Lhs1 "->" Ident "=" ;
+_.         Lhs ::= Lhs1 "=" ;
 
 -- Types ---------------------------------------------------
 
