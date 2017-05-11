@@ -17,6 +17,7 @@ data Value =
   | IntLit Int
   | DoubleLit Double
   | StringLit String
+  | NullPtr
   deriving (Show)
 
 type Label = String
@@ -66,6 +67,9 @@ data Instruction =
   | Phi Type [(Value, Label)]
   | Unreachable
   | Bitcast Type Value Type
+  | TypeConstant Type
+  | Extractvalue Type Value Int
+  | Insertvalue Type Value Type Value Int
   -- DEBUG
   | Verbatim String
   deriving (Show)
@@ -142,6 +146,7 @@ ppValue v = case v of
   GVar x        -> '@':x
   DoubleLit d   -> show d
   StringLit str -> 'c':'"':str ++ "\""
+  NullPtr       -> "null"
 
 ppType :: Type -> String
 ppType t = case t of
@@ -185,8 +190,7 @@ ppInstruction i = case i of
     , ppTypeValue (t1, ix1), ",", ppTypeValue (t2, ix2)]
   Getelementptrix ty typtr ptr t1 ix1 t2 ix2 t3 ix3 -> unwords [
     "getelementptr", ppType ty, ",", ppTypeValue (typtr, ptr), ",", ppTypeValue (t1, ix1)
-    , ",", ppTypeValue (t2, ix2), ",", ppTypeValue (t3, ix3)
-    ]
+    , ",", ppTypeValue (t2, ix2), ",", ppTypeValue (t3, ix3)]
   InternalConstant t v -> unwords ["internal", "constant", ppTypeValue (t, v)]
   Select tc c t1 v1 t2 v2 -> unwords ["select", ppTypeValue (tc, c), ",",
                                      ppTypeValue (t1, v1), ",", ppTypeValue (t2, v2)]
@@ -195,6 +199,12 @@ ppInstruction i = case i of
       ppitems = commaSep . map ppitem
       ppitem (val, lab) = unwords ["[", ppValue val, ",", ppLabelRef lab, "]"]
   Bitcast t1 v1 t2 -> unwords ["bitcast", ppTypeValue (t1, v1), "to", ppType t2]
+  TypeConstant ty -> unwords ["type", ppType ty]
+  Insertvalue tyagg agg tyval val ix ->
+    unwords ["inservalue", ppTypeValue (tyagg, agg), ","
+            , ppTypeValue (tyval, val), show ix]
+  Extractvalue tyagg agg ix ->
+    unwords ["extractvalue", ppTypeValue (tyagg, agg), ",", show ix]
   Verbatim v -> v
   where
     binop op t a b = unwords [op, ppType t, ppValue a, ",", ppValue b]

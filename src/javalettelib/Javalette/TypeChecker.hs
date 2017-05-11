@@ -185,10 +185,12 @@ varLookup = do
 -- | Checks that a program is type-correct.
 checkProgram :: MonadError Error m => Program -> m ()
 checkProgram p0 = do
-  typedefstbl <- buildTypedefsTable p0
-  let p1@(Prog ds) = substAlias typedefstbl p0
+  p1@(Prog ds) <- substAliasProg p0
   ft1 <- buildDefsTable p1
   runReaderT (checkMain >> mapM_ checkDef ds) ft1
+
+substAliasProg :: MonadError Error m => Program -> m Program
+substAliasProg p = (`substAlias`p) <$> buildTypedefsTable p
 
 -- | Checks that the main function is defined.
 checkMain :: (MonadReader DefsTable m, MonadError Error m) => m ()

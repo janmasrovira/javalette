@@ -10,7 +10,9 @@ import           Control.Monad.Reader
 import           Control.Monad.State
 import           Control.Monad.Writer
 import           Data.List.Extra
+import           Data.Map                       (Map)
 import qualified Data.Map                       as Map
+import           Data.Maybe
 
 import           Javalette.Grammar.AbsJavalette
 import           Javalette.TypeChecker          (reachRet, staticEvalBool,
@@ -27,12 +29,19 @@ codeGen p@(Prog ds) = execLS $ do
     mapM_ genTopDef ds
   where
     glenv :: Map.Map String (IR.Type, IR.Value) -> GlobalEnv
-    glenv = mkGEnv funTable
+    glenv strTable = mkGEnv funTable strTable mempty structTable
       where
-        funTable = Map.union importedFuns (Map.fromList (map funSig ds))
-        funSig (FnDef (mapType -> t) (Ident fun) (map getArgType -> tys) _) =
-          (fun, (t, tys))
-        getArgType (Argument ty _) = mapType ty
+        structTable :: Map String [(String, IR.Type)]
+        structTable = undefined
+        structLookup :: String -> [IR.Type]
+        structLookup = undefined
+        funTable = Map.union importedFuns (Map.fromList (mapMaybe funSig ds))
+        funSig topdef =
+          case topdef of
+            FnDef (mapType0 structLookup -> t) (Ident fun) (map getArgType -> tys) _ ->
+              Just (fun, (t, tys))
+            _ -> Nothing
+        getArgType (Argument ty _) = mapType0 structLookup ty
     externals = sequence_ [
       declare retty fun args | (fun, (retty, args)) <- externalSigs]
     globalStrings = collectStrings p
@@ -53,7 +62,9 @@ codeGen p@(Prog ds) = execLS $ do
 collectStrings :: Program -> [String]
 collectStrings (Prog ds) = nubOrd $ concatMap godef ds
   where
-    godef (FnDef _ _ _ (Block s)) = concatMap gostm s
+    godef topdef = case topdef of
+      FnDef _ _ _ (Block s) -> concatMap gostm s
+      _                     -> []
     gostm stm = case stm of
       BStmt (Block ss) -> concatMap gostm ss
       Cond _ s         -> gostm s
@@ -67,22 +78,27 @@ collectStrings (Prog ds) = nubOrd $ concatMap godef ds
       _                  -> []
 
 genTopDef :: (MonadReader GlobalEnv m, MonadWriter [IR.TopDef] m) => TopDef -> m ()
-genTopDef (FnDef (mapType -> t) (Ident fun) args (Block body)) = do
-  genv <- ask
-  let (rargs, blocks) = gbody genv
-  define t fun rargs blocks
-  where
-    argtypes = map (\(Argument ty _) -> mapType ty) args
-    bindArgu (Argument (mapType -> ty) (Ident var)) reg = do
-      ptr <- declareVar ty var
-      storeToVar var (IR.LVar reg)
-      return (ty, ptr)
-    gbody env = runCS $ (`runReaderT` env) $ do
-      argptrs <- replicateM (length args) label
-      zipWithM_ bindArgu args argptrs
-      genStmts body
-      when (t == voidType) retVoid
-      return $ zip argtypes argptrs
+genTopDef topdef = case topdef of
+  FnDef jt (Ident fun) args (Block body) -> do
+    genv <- ask
+    t <- mapType jt
+    let (rargs, blocks) = gbody genv
+    define t fun rargs blocks
+    where
+      -- argtypes = map (\(Argument ty _) -> mapType ty) args
+      bindArgu (Argument jt (Ident var)) reg = do
+        ty <- mapType jt
+        ptr <- declareVar ty var
+        storeToVar var (IR.LVar reg)
+        return (ty, ptr)
+      gbody env = runCS $ (`runReaderT` env) $ do
+        argptrs <- replicateM (length args) label
+        zipWithM_ bindArgu args argptrs
+        genStmts body
+        when (jt == Void) retVoid
+        argtypes <- mapM (\(Argument ty _) -> mapType ty) args
+        return $ zip argtypes argptrs
+  _ -> return ()
 
 genStmts :: forall m. (MonadReader GlobalEnv m, MonadState CS m) => [Stmt] -> m ()
 genStmts [] = return ()
@@ -110,21 +126,23 @@ genStmts (s:ss) = case s of
       r <- add (one ty) val
       storeToVar var r
     initItem :: Type -> Item -> m ()
-    initItem (mapType -> t) i = case i of
-      NoInit (Ident var) -> do
-        void $ declareVar t var
-        initVar t var
-          where
-            initVar t var
-              | t == int64Type = genStmts [ass (ELitInt 0)]
-              | t == doubleType = genStmts [ass (ELitDouble 0)]
-              | t == boolType = genStmts [ass ELitFalse]
-              | otherwise = return ()
-              where ass = Ass (LhsIdent (Ident var))
-      Init (Ident var) e -> do
-        vexp <- genExp' e
-        void $ declareVar t var
-        storeToVar var vexp
+    initItem jt i = do
+      t <- mapType jt
+      case i of
+        NoInit (Ident var) -> do
+          void $ declareVar t var
+          initVar t var
+            where
+              initVar t var
+                | t == int64Type = genStmts [ass (ELitInt 0)]
+                | t == doubleType = genStmts [ass (ELitDouble 0)]
+                | t == boolType = genStmts [ass ELitFalse]
+                | otherwise = return ()
+                where ass = Ass (LhsIdent (Ident var))
+        Init (Ident var) e -> do
+          vexp <- genExp' e
+          void $ declareVar t var
+          storeToVar var vexp
     gdecl ty = mapM_ (initItem ty)
     gret e = do
       (ty, res) <- genExp e
@@ -135,6 +153,7 @@ genStmts (s:ss) = case s of
         LhsArray (Ident var) (map unArrayIx -> eixs) -> do
           ixs <- mapM genExp eixs
           genExp' e >>= storeArrayVarElem var ixs
+        LhsPtr (Ident ptrvar) (Ident field) -> genExp' e >>= storeField ptrvar field
     gcondelse c t f
      | Just False <- sc = withScope (genStmts [f])
      | Just True <- sc = withScope (genStmts [t])
@@ -210,15 +229,22 @@ genStmts (s:ss) = case s of
             ]
       genStmts [While cond itbody]
 
+-- | Maps a Javalette type to the corresponding IR type.
+mapType :: MonadReader GlobalEnv m => Type -> m IR.Type
+mapType t = do
+  l <- getLookupStruct'
+  return $ mapType0 (l$) t
 
-mapType :: Type -> IR.Type
-mapType t = case t of
-  Int                  -> int64Type
-  Double               -> doubleType
-  Void                 -> voidType
-  Bool                 -> boolType
-  String               -> stringType
-  Array (mapType -> r) -> arrayOfType r
+mapType0 :: (String -> [IR.Type]) -> Type -> IR.Type
+mapType0 structs ty = case ty of
+  Int                             ->  int64Type
+  Double                          ->  doubleType
+  Void                            ->  voidType
+  Bool                            ->  boolType
+  String                          ->  stringType
+  Array (mapType0 structs -> r)   -> arrayOfType r
+  Pointer (mapType0 structs -> t) -> IR.Pointer t
+  CustomTy (Ident tyname)         -> IR.Struct (structs tyname)
 
 genVoidExp :: forall m. (MonadReader GlobalEnv m, MonadState CS m) => Expr -> m ()
 genVoidExp e = case e of
@@ -255,7 +281,11 @@ genExp e = case e of
   EArrInit t ixs        -> garrini t (map unArrayIx ixs)
   ELength a             -> genExp a >>= loadArrayLen
   EArrIx a ixs          -> garrix a ixs
+  EDeref e (Ident f)    -> gderef e f
   where
+    gderef e f = do
+      struct <- genExp e
+      loadField struct f
     grel a rel b = do
       (ty, ra) <- genExp a
       rb <- genExp' b
@@ -336,7 +366,8 @@ genExp e = case e of
         | retty == voidType -> error "void expression"
         | otherwise         -> call retty fun rargs
     -- | Returns a pointer to an allocated array in the heap
-    garrini (mapType -> basetype) edims = do
+    garrini jvlbasetype edims = do
+      basetype <- mapType jvlbasetype
       dims <- mapM genExp edims
       allocateArray (arrayOfBaseType basetype (length dims)) dims
     garrix a (map unArrayIx -> eixs) = do

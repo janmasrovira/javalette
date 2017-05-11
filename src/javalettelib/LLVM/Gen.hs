@@ -17,6 +17,10 @@ module LLVM.Gen (
   , lookupFun
   , lookupRetType
   , defineStrings
+  , getLookupStruct
+  , getLookupStruct'
+  , lookupStruct
+  , lookupStruct'
   -- * Types
   , voidType
   , int64Type
@@ -39,6 +43,10 @@ module LLVM.Gen (
   , bindArg
   , storeToVar
   , loadVar
+  , storeField
+  , loadField
+  -- , insertvalue
+  -- , extractvalue
   -- * Arrays
   , allocateArray
   , loadArrayElem
@@ -112,10 +120,34 @@ data CS = CS {
 data GlobalEnv = GEnv {
   _funTable   :: Map String (Type, [Type])
   , _strTable :: Map String (Type, Value)
+  , _structTypesTable :: Map String Value
+  , _structTable :: Map String [(String, Type)]
   }
 
-mkGEnv :: Map String (Type, [Type]) -> Map String (Type, Value) -> GlobalEnv
-mkGEnv = GEnv
+mkGEnv :: Map String (Type, [Type])
+  -> Map String (Type, Value)
+  -> Map String Value
+  -> Map String [(String, Type)]
+  -> GlobalEnv
+mkGEnv _funTable _strTable _structTypesTable _structTable =
+  GEnv {..}
+
+-- | Lookup struct layout.
+lookupStruct :: MonadReader GlobalEnv m => String -> m [(String, Type)]
+lookupStruct struct = ($struct) <$> getLookupStruct
+
+getLookupStruct :: MonadReader GlobalEnv m => m (String -> [(String, Type)])
+getLookupStruct = do
+  l <- asks _structTable
+  return (\str -> fromMaybe (error ("struct " ++ str ++ " ++ not defined"))
+           (Map.lookup str l))
+
+getLookupStruct' :: MonadReader GlobalEnv m => m (String -> [Type])
+getLookupStruct' = (map snd .) <$> getLookupStruct
+
+-- | Lookup struct layout and ignore field names.
+lookupStruct' :: MonadReader GlobalEnv m => String -> m [Type]
+lookupStruct' = fmap (map snd) . lookupStruct
 
 lookupFun :: MonadReader GlobalEnv m => String -> m (Type, [Type])
 lookupFun fun = do
@@ -156,6 +188,9 @@ defineStrings strs = do
              | (str, var) <- zip strs vars, let str0 = endnull str]
     arrTy len = Array len charType
     vars = [ GVar $ "glob_str_" ++  show i | i <- [0..]]
+
+defineStructs :: MonadWriter [TopDef] m => [(String, [Type])] -> m a
+defineStructs structs = undefined
 
 getStringPtr :: (MonadState CS m, MonadReader GlobalEnv m) => String -> m (Type, Value)
 getStringPtr str = do
@@ -286,6 +321,26 @@ storeToVar var val = do
   (tyVar, ptr) <- lookupVar var
   store (tyVar, val) ptr
 
+-- | Node* list;
+--
+-- list->e = 1;
+--
+-- ptrvar = "list", field = "e", val = 1
+storeField :: MonadState CS m => String -> String -> Value -> m ()
+storeField ptrvar field val = do
+  (typtrVar, ptrptrvar) <- lookupVar ptrvar
+  undefined
+
+loadField :: MonadState CS m => (Type, Value) -> String -> m (Type, Value)
+loadField (tystruct, struct) field = do
+  undefined
+
+extractvalue :: MonadState CS m => (Type, Value) -> Int -> m Value
+extractvalue (tyagg, agg) ix = assign (Extractvalue tyagg agg ix)
+
+insertvalue :: MonadState CS m => (Type, Value) -> (Type, Value) -> Int -> m Value
+insertvalue (tyagg, agg) (tyval, val) ix = assign (Insertvalue tyagg agg tyval val ix)
+
 loadVar :: MonadState CS m => String -> m (Type, Value)
 loadVar var = do
   (tyVar, ptr) <- lookupVar var
@@ -300,7 +355,6 @@ storeArrayVarElem :: MonadState CS m => String -> [(Type, Value)] -> Value -> m 
 storeArrayVarElem var is val = do
   tptr <- loadVar var
   storeArrayElem tptr is val
-
 
 storeArrayElem :: MonadState CS m => (Type, Value) -> [(Type, Value)] -> Value -> m ()
 storeArrayElem tptr is val = do
@@ -326,7 +380,10 @@ getArrayElemPtr arr is = case is of
     -- http://llvm.org/docs/GetElementPtr.html#what-is-the-first-index-of-the-gep-instruction
     -- NOTE: index 1 is the index to the actual array in the struct {i64, [0xt]}
 
+
 -- | (arrayOfType telem, %val) -> [(int64, %dim)] -> ((arrayOfType telem), %ptr)
+--
+-- Allocates an array to the heap.
 allocateArray :: MonadState CS m => Type -> [(Type, Value)] -> m (Type, Value)
 allocateArray _ [] = error "impossible"
 allocateArray tyarr (dim:ds) = do
@@ -360,11 +417,12 @@ allocateArray tyarr (dim:ds) = do
 
     startBlock lend
 
-  -- sequence_ [ fmap snd (allocateArray telem ds)
-  --           >>= storeArrayElem newArr [(int64Type, IntLit i)]
-  --           | not (null ds), i <- [0..dim - 1] ]
   return newArr
   where telem = arrayElementType tyarr
+
+-- | Allocates a struct to the heap.
+allocateStruct :: MonadState CS m => Type -> m (Type, Value)
+allocateStruct = undefined
 
 -- | Allocates the given number of bytes and sets them to 0.
 callCalloc :: MonadState CS m => (Type, Value) -> m (Type, Value)
@@ -540,12 +598,6 @@ getelementptr :: MonadState CS m => Type -> Value -> Int -> Int -> m Value
 getelementptr ty ptr ix1 ix2 = assign (
   Getelementptr ty ptr
     int32Type (IntLit ix1) int32Type (IntLit ix2))
-
--- getelementptrix :: MonadState CS m =>
---   (Type, Value) -> Int -> Int -> Type -> Value -> m (Type, Value)
--- getelementptrix (typtrarr, ptr) ix1 ix2 t3 ix3 = (Pointer (arrayElementType typtrarr), )
---   <$> assign (Getelementptrix (unPointer typtrarr) typtrarr ptr
---               int32Type (IntLit ix1) int32Type (IntLit ix2) t3 ix3)
 
 getelementptrix :: MonadState CS m =>
   (Type, Value) -> Int -> Int -> (Type, Value) -> m (Type, Value)
