@@ -7,11 +7,14 @@ import           Control.Monad
 import           Control.Monad.Except
 import           Control.Monad.Reader
 import           Control.Monad.State
+import           Data.Generics.Uniplate.Data
 import           Data.Map                       (Map)
 import qualified Data.Map                       as Map
 import           Data.Maybe
 import           Extra
 import           Javalette.Grammar.AbsJavalette
+
+import Debug.Trace
 
 data Error =
   Internal String
@@ -26,7 +29,7 @@ data Error =
  | WrongArgs Ident [[Type]] [Type]
  | MissingReturn Ident
  | ExpectedArray Expr
- | ExpectedPointerTy Type
+ | ExpectedPointerTy (Maybe Expr) Type
  | DupTypedef Ident
  | DupField Ident
  | DupStructDef Ident
@@ -112,8 +115,8 @@ errWrongType expr msg = throwError (WrongType expr msg)
 errNoArray :: MonadError Error m => Expr -> m a
 errNoArray = throwError . ExpectedArray
 
-errNoPointer :: MonadError Error m => Type -> m a
-errNoPointer = throwError . ExpectedPointerTy
+errNoPointer :: MonadError Error m => (Maybe Expr) -> Type -> m a
+errNoPointer e = throwError . ExpectedPointerTy e
 
 errVoidRet :: MonadError Error m => m a
 errVoidRet = throwError VoidRet
@@ -329,37 +332,43 @@ lookupVarType vl var = maybe (errVarNotDef var) return (vl var)
 
 -- | Substitutes typedef aliases with their real type.
 substAlias :: TypedefTable -> Program -> Program
+substAlias tbl _
+  | trace (show tbl) False = undefined
 substAlias tbl (Prog ds) = Prog (map godef ds)
   where
     godef d = case d of
       TypeDef{} -> d
       FnDef t name args blk -> FnDef (got t) name (map goarg args) (goblk blk)
-      StructDef name items -> StructDef name (map goitem items)
-    goitem :: DeclItem -> DeclItem
-    goitem (DeclItem ty idents) = DeclItem (got ty) idents
+      StructDef name items -> StructDef name (map goditem items)
+    goditem :: DeclItem -> DeclItem
+    goditem (DeclItem ty idents) = DeclItem (got ty) idents
     goblk :: Blk -> Blk
     goblk (Block ss) = Block (map gostm ss)
     goarg :: Arg -> Arg
     goarg (Argument t i) = Argument (got t) i
+    goitem :: Item -> Item
+    goitem i = case i of
+      Init v e -> Init v (goexp e)
+      _ -> i
     gostm :: Stmt -> Stmt
     gostm s = case s of
-      Decl ty items  -> Decl (got ty) items
-      SIter ty i e s -> SIter (got ty) i e (gostm s)
+      Decl ty items  -> Decl (got ty) (map goitem items)
+      SIter ty i e s -> SIter (got ty) i (goexp e) (gostm s)
       BStmt blk      -> BStmt (goblk blk)
-      Cond e s       -> Cond e (gostm s)
-      CondElse e a b -> CondElse e (gostm a) (gostm b)
-      While e s      -> While e (gostm s)
+      Cond e s       -> Cond (goexp e) (gostm s)
+      CondElse e a b -> CondElse (goexp e) (gostm a) (gostm b)
+      While e s      -> While (goexp e) (gostm s)
+      Ass lhs e      -> Ass lhs (goexp e)
+      Return e       -> Return (goexp e)
+      SExp e         -> SExp (goexp e)
       Empty          -> s
-      Ass{}          -> s
       Incr{}         -> s
       Decr{}         -> s
-      VReturn{}      -> s
-      Return{}       -> s
-      SExp{}         -> s
-      -- here I prefer to not use a wildcard pattern. In case I add more nodes
-      -- to the AST I'll get a warning.
+      VReturn        -> s
+    goexp = transform f
+      where f (ENullPtr ty) = ENullPtr (got ty)
+            f x             = x
     got :: Type -> Type
-    -- got ty@(CustomTy iden) = fromMaybe ty (Map.lookup iden tbl)
     got ty@(CustomTy iden) = fromMaybe ty (Map.lookup iden tbl)
     got ty                 = ty
 
@@ -371,7 +380,7 @@ lookupLhsType structs vl lhs = case lhs of
     varty <- lookupLhsType structs vl (LhsIdent var)
     case varty of
       Pointer (CustomTy struct) -> lookupFieldType structs struct field
-      t -> errNoPointer t
+      t                         -> errNoPointer Nothing t
 
 lookupIxArrayType :: (MonadError Error m) => VarLookup -> Ident -> [a] -> m Type
 lookupIxArrayType vl var ixs = do
@@ -403,7 +412,7 @@ inferExpr e' = case e' of
   EString _ -> return String
   ENullPtr ty -> case ty of
     Pointer{} -> return ty
-    _ -> errNoPointer ty
+    _         -> errNoPointer (Just e') ty
   ENew ty -> return (Pointer ty)
   EVar var -> do
     vl <- asks _varlookup
@@ -457,6 +466,7 @@ inferExpr e' = case e' of
         (Int, Int) -> return Bool
         (Double, Double) -> return Bool
         (Bool, Bool) -> return Bool
+        (Pointer _, Pointer _) -> return Bool -- TODO: only for Eq and NEq
         _ -> errBadArgs op [[Double, Double], [Int, Int], [Bool, Bool]] [t1, t2]
     unBoolOp op e = do
       t1 <- inferExpr e

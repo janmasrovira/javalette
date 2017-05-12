@@ -12,7 +12,7 @@ handinContents=src doc lib
 jlcName=jlc
 jlc=$(projRootDir)/$(jlcName)
 backend=-b LLVM
-extensions=-x arrays1 -x arrays2
+extensions=-x arrays1 -x arrays2 -x pointers
 hsFiles=$(shell find $(srcDir) -type f -name '*.hs')
 resolver=lts-8.8 # used for target 'test'
 

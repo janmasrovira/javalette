@@ -22,6 +22,7 @@ import           Javalette.TypeChecker          (preprocess, reachRet,
 import           LLVM.Gen                       as IR
 import qualified LLVM.IR                        as IR
 
+import Debug.Trace
 
 data TypesLayouts = TyLay {
   _structs :: Map Ident [DeclItem]
@@ -37,7 +38,7 @@ codeGen p0 = execLS $ do
   where
     p@(Prog ds) = case runExcept (preprocess p0) of
       Left e  -> error $ "preprocess " ++ show e
-      Right r -> r
+      Right r -> trace ("after preprocess: " ++ show r) r
     glenv :: Map String (IR.Type, IR.Value) -> GlobalEnv TypesLayouts
     glenv strTable = mkGEnv funTable strTable mempty undefined typesLayouts
       where
@@ -112,6 +113,7 @@ genTopDef topdef = case topdef of
   _ -> return ()
 
 genStmts :: forall m. (MonadReader (GlobalEnv TypesLayouts) m, MonadState CS m) => [Stmt] -> m ()
+genStmts ss | trace ("genStmts: " ++ show ss) False = undefined
 genStmts [] = return ()
 genStmts (s:ss) = case s of
   SExp e            -> genVoidExp e >> genStmts ss
@@ -136,9 +138,9 @@ genStmts (s:ss) = case s of
       (ty, val) <- loadVar var
       r <- add (one ty) val
       storeToVar var r
-    initItem :: Type -> Item -> m ()
-    initItem jt i = do
-      t <- mapType jt
+    declareInitItem :: Type -> Item -> m ()
+    declareInitItem jt i = do
+      t <- mapType jt -- TODO: this does not halt
       case i of
         NoInit (Ident var) -> do
           void $ declareVar t var
@@ -148,16 +150,15 @@ genStmts (s:ss) = case s of
                 | t == int64Type = genStmts [ass (ELitInt 0)]
                 | t == doubleType = genStmts [ass (ELitDouble 0)]
                 | t == boolType = genStmts [ass ELitFalse]
+                | isPointer t = storeToVar var (snd (nullptr t))
                 | otherwise = return ()
                 where ass = Ass (LhsIdent (Ident var))
         Init (Ident var) e -> do
           vexp <- genExp' e
           void $ declareVar t var
           storeToVar var vexp
-    gdecl ty = mapM_ (initItem ty)
-    gret e = do
-      (ty, res) <- genExp e
-      ret ty res
+    gdecl ty = mapM_ (declareInitItem ty)
+    gret = genExp >=> ret
     gass lhs e =
       case lhs of
         LhsIdent (Ident var) -> genExp' e >>= storeToVar var
@@ -242,16 +243,19 @@ genStmts (s:ss) = case s of
       genStmts [While cond itbody]
 
 mapType0 :: TypesLayouts -> Type -> IR.Type
-mapType0 lay = mapExpandedType . expandType lay
+mapType0 lay ty | trace ("mapType0 " ++ show ty) False = undefined
+mapType0 lay ty = mapExpandedType . expandType lay $ ty
 
 -- | Maps a Javalette type to the corresponding IR type.
 mapType :: MonadReader (GlobalEnv TypesLayouts) m => Type -> m IR.Type
+-- mapType t | trace ("mapType " ++ show t) False = undefined
 mapType t = do
   l <- askExtra
   return $ mapType0 l t
 
 -- | Makes a type explicit.
 expandType :: TypesLayouts -> Type -> Type
+expandType _ t | trace ("expand " ++ show t) False = undefined
 expandType l@TyLay{..} ty = case ty of
   CustomTy name -> fromMaybe (notfound name)
     $ listToMaybe $ catMaybes
@@ -264,8 +268,8 @@ expandType l@TyLay{..} ty = case ty of
     notfound name = error $ unlines ["type " ++ show name ++ " not found"
                                     , "layouts: " ++ show l]
 
-
 mapExpandedType :: Type -> IR.Type
+mapExpandedType ty | trace ("mapExpandedType " ++ show ty) False = undefined
 mapExpandedType ty = case ty of
   Int               -> int64Type
   Double            -> doubleType
@@ -299,6 +303,7 @@ genExp' e = snd <$> genExp e
 
 genExp :: forall m. (MonadReader (GlobalEnv TypesLayouts) m, MonadState CS m) =>
   Expr -> m (IR.Type, IR.Value)
+genExp e | trace ("genExp " ++ show e) False = undefined
 genExp e = case e of
   ELitInt int           -> return (int64Type, IR.IntLit (fromInteger int))
   ELitDouble d          -> return (doubleType, IR.DoubleLit d)
@@ -319,12 +324,14 @@ genExp e = case e of
   EArrIx a ixs          -> garrix a ixs
   EDeref e (Ident f)    -> gderef e f
   ENew ptrty            -> gnew ptrty
+  ENullPtr ty           -> gnullptr ty
   where
+    gnullptr jt = nullptr <$> mapType jt
     gnew jt = do
       ty <- mapType jt
       case ty of
         IR.StructNamed fields -> allocateStruct fields
-        _ -> error $ "enew wrong type: " ++ show jt
+        _                     -> error $ "enew wrong type: " ++ show jt
     gderef e f = do
       struct <- genExp e
       loadField struct f
@@ -347,6 +354,7 @@ genExp e = case e of
             where sel
                     | IR.IntegerType _ <- ty = Left . fst
                     | IR.DoubleType <- ty = Right . snd
+                    | IR.Pointer _ <- ty = Left . fst
                     | otherwise = error $ "cannot compare things of type " ++ show ty
     gneg a = do
       (ty, re) <- genExp a

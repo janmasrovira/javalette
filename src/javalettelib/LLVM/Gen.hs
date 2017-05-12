@@ -82,6 +82,9 @@ module LLVM.Gen (
   , fcmp
   , br
   , brCond
+  -- * Pointers
+  , isnull
+  , nullptr
   -- * Others
   , select
   , phi
@@ -100,13 +103,13 @@ import           Control.Monad.State
 import           Control.Monad.Writer
 import           Data.Bifunctor
 import           Data.List
-import           Data.List.Extra
 import           Data.Map             (Map)
 import qualified Data.Map             as Map
 import           Data.Maybe
 import           Extra
 import           LLVM.IR
 
+import Debug.Trace
 
 data BlockBuilder = BlockBuilder {
   _id             :: Int
@@ -298,12 +301,14 @@ withScope ma = pushScope >> ma <* popScope
 
 -- | Returns the pointer to the declared variable.
 declareVar :: MonadState CS m => Type -> String -> m (Type, Value)
+declareVar ty var | trace ("declare var " ++ show (ty, var)) False = undefined
 declareVar ty var = do
   ptr <- alloca1 ty
   insertVarToTable ty var (snd ptr)
   return ptr
 
 insertVarToTable :: MonadState CS m => Type -> String -> Value -> m ()
+insertVarToTable ty var ptr | trace ("insertvar: " ++ show (ty, var, ptr)) False = undefined
 insertVarToTable ty var ptr = do
   t:ts <- gets _varTable
   let t' = Map.insert var (ty, ptr) t
@@ -612,6 +617,12 @@ lxor t a b = assign (Xor t a b)
 call :: MonadState CS m => Type -> String -> [(Type, Value)] -> m (Type, Value)
 call t f args = (t, ) <$> assign (Call t f args)
 
+isnull :: MonadState CS m => (Type, Value) -> m (Type, Value)
+isnull (ty, ptr) = (boolType, ) <$> assign (ICmp Eq ty ptr NullPtr)
+
+nullptr :: Type -> (Type, Value)
+nullptr ptrty = (ptrty, NullPtr)
+
 icmp :: MonadState CS m => IComparison -> Type -> Value -> Value -> m (Type, Value)
 icmp cmp ty a b = (boolType, ) <$> assign (ICmp cmp ty a b)
 
@@ -627,8 +638,8 @@ brCond val ltrue lfalse = closeCurrentBlock (BrCond val ltrue lfalse)
 callVoid :: MonadState CS m => String -> [(Type, Value)] -> m ()
 callVoid f args = emitVoid (Call VoidType f args)
 
-ret :: MonadState CS m => Type -> Value -> m ()
-ret ty val = closeCurrentBlock (Ret ty val)
+ret :: MonadState CS m => (Type, Value) -> m ()
+ret (ty, val) = closeCurrentBlock (Ret ty val)
 
 retVoid :: MonadState CS m => m ()
 retVoid = closeCurrentBlock RetVoid
