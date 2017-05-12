@@ -139,7 +139,7 @@ buildDefsTable (Prog ds) = foldM addDef predefinedDefsTable ds
             _             -> errDupFunDef name
           where
             signature = (map argType args, ty)
-        TypeDef alias realty -> return defstbl
+        TypeDef _ _ -> return defstbl
         StructDef name items -> do
           when (name `Map.member` _structtable defstbl) (errDupStructDef name)
           structInfo <- foldM addItem mempty items
@@ -158,7 +158,7 @@ buildTypedefsTable (Prog ds) = foldM addTypedef mempty ds
   where
     addTypedef tbl def =
       case def of
-        TypeDef alias realty -> do
+        TypeDef realty alias -> do
           when (alias == realty) (errGeneric "typedef loop")
           case insertLookup alias (Pointer (CustomTy realty)) tbl of
             (Nothing, t') -> return t'
@@ -185,9 +185,12 @@ varLookup = do
 -- | Checks that a program is type-correct.
 checkProgram :: MonadError Error m => Program -> m ()
 checkProgram p0 = do
-  p1@(Prog ds) <- substAliasProg p0
+  p1@(Prog ds) <- preprocess p0
   ft1 <- buildDefsTable p1
   runReaderT (checkMain >> mapM_ checkDef ds) ft1
+
+preprocess :: MonadError Error m => Program -> m Program
+preprocess = substAliasProg
 
 substAliasProg :: MonadError Error m => Program -> m Program
 substAliasProg p = (`substAlias`p) <$> buildTypedefsTable p
@@ -356,6 +359,7 @@ substAlias tbl (Prog ds) = Prog (map godef ds)
       -- here I prefer to not use a wildcard pattern. In case I add more nodes
       -- to the AST I'll get a warning.
     got :: Type -> Type
+    -- got ty@(CustomTy iden) = fromMaybe ty (Map.lookup iden tbl)
     got ty@(CustomTy iden) = fromMaybe ty (Map.lookup iden tbl)
     got ty                 = ty
 
@@ -379,13 +383,6 @@ lookupFieldType :: MonadError Error m => StructTable -> Ident -> Ident -> m Type
 lookupFieldType tbl struct field = do
   s <- (lookupStruct tbl) struct
   fromMaybe (errFieldNotDef field) (return <$> Map.lookup field s)
-
-checkField :: MonadError Error m => StructTable -> Ident -> Ident -> Type -> m ()
-checkField tbl struct field expectedty = do
-  t <- (lookupFieldType tbl) struct field
-  if t == expectedty
-    then return ()
-    else errGeneric "checkField"
 
 lookupStruct :: MonadError Error m => StructTable -> Ident -> m (Map Ident Type)
 lookupStruct t struct =
@@ -444,7 +441,7 @@ inferExpr e' = case e' of
     te <- inferExpr e
     structs <- asks (_structtable . _defstable)
     case te of
-      Pointer (CustomTy structName) -> checkField structs structName field te >> return te
+      Pointer (CustomTy structName) -> lookupFieldType structs structName field
       _ -> errWrongType e' "The type of the expression should be a pointer to a struct"
   where
     binBoolOp op e1 e2 = do

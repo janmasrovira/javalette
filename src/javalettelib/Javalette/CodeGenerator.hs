@@ -1,11 +1,13 @@
 {-# LANGUAGE FlexibleContexts    #-}
 {-# LANGUAGE MultiWayIf          #-}
 {-# LANGUAGE OverloadedStrings   #-}
+{-# LANGUAGE RecordWildCards     #-}
 {-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE TupleSections       #-}
 {-# LANGUAGE ViewPatterns        #-}
 module Javalette.CodeGenerator (codeGen) where
 
+import           Control.Monad.Except
 import           Control.Monad.Reader
 import           Control.Monad.State
 import           Control.Monad.Writer
@@ -15,33 +17,42 @@ import qualified Data.Map                       as Map
 import           Data.Maybe
 
 import           Javalette.Grammar.AbsJavalette
-import           Javalette.TypeChecker          (reachRet, staticEvalBool,
-                                                 unArrayIx)
+import           Javalette.TypeChecker          (preprocess, reachRet,
+                                                 staticEvalBool, unArrayIx)
 import           LLVM.Gen                       as IR
 import qualified LLVM.IR                        as IR
 
 
+data TypesLayouts = TyLay {
+  _structs :: Map Ident [DeclItem]
+  }
+  deriving (Show)
+
 codeGen :: Program -> IR.Module
-codeGen p@(Prog ds) = execLS $ do
+codeGen p0 = execLS $ do
   strTable <- defineStrings globalStrings
   (`runReaderT` glenv strTable) $ do
     externals
     mapM_ genTopDef ds
   where
-    glenv :: Map.Map String (IR.Type, IR.Value) -> GlobalEnv
-    glenv strTable = mkGEnv funTable strTable mempty structTable
+    p@(Prog ds) = case runExcept (preprocess p0) of
+      Left e  -> error $ "preprocess " ++ show e
+      Right r -> r
+    glenv :: Map String (IR.Type, IR.Value) -> GlobalEnv TypesLayouts
+    glenv strTable = mkGEnv funTable strTable mempty undefined typesLayouts
       where
-        structTable :: Map String [(String, IR.Type)]
-        structTable = undefined
-        structLookup :: String -> [IR.Type]
-        structLookup = undefined
+        typesLayouts :: TypesLayouts
+        typesLayouts = TyLay {..}
+        _structs :: Map Ident [DeclItem]
+        _structs= Map.fromList
+          [ (s, fields) | StructDef s fields <- ds ]
         funTable = Map.union importedFuns (Map.fromList (mapMaybe funSig ds))
         funSig topdef =
           case topdef of
-            FnDef (mapType0 structLookup -> t) (Ident fun) (map getArgType -> tys) _ ->
+            FnDef (mapType0 typesLayouts -> t) (Ident fun) (map getArgType -> tys) _ ->
               Just (fun, (t, tys))
             _ -> Nothing
-        getArgType (Argument ty _) = mapType0 structLookup ty
+        getArgType (Argument ty _) = mapType0 typesLayouts ty
     externals = sequence_ [
       declare retty fun args | (fun, (retty, args)) <- externalSigs]
     globalStrings = collectStrings p
@@ -77,7 +88,7 @@ collectStrings (Prog ds) = nubOrd $ concatMap godef ds
       EApp _ [EString s] -> [s]
       _                  -> []
 
-genTopDef :: (MonadReader GlobalEnv m, MonadWriter [IR.TopDef] m) => TopDef -> m ()
+genTopDef :: (MonadReader (GlobalEnv TypesLayouts) m, MonadWriter [IR.TopDef] m) => TopDef -> m ()
 genTopDef topdef = case topdef of
   FnDef jt (Ident fun) args (Block body) -> do
     genv <- ask
@@ -100,7 +111,7 @@ genTopDef topdef = case topdef of
         return $ zip argtypes argptrs
   _ -> return ()
 
-genStmts :: forall m. (MonadReader GlobalEnv m, MonadState CS m) => [Stmt] -> m ()
+genStmts :: forall m. (MonadReader (GlobalEnv TypesLayouts) m, MonadState CS m) => [Stmt] -> m ()
 genStmts [] = return ()
 genStmts (s:ss) = case s of
   SExp e            -> genVoidExp e >> genStmts ss
@@ -153,7 +164,8 @@ genStmts (s:ss) = case s of
         LhsArray (Ident var) (map unArrayIx -> eixs) -> do
           ixs <- mapM genExp eixs
           genExp' e >>= storeArrayVarElem var ixs
-        LhsPtr (Ident ptrvar) (Ident field) -> genExp' e >>= storeField ptrvar field
+        LhsPtr (Ident ptrvar) (Ident field) ->
+          genExp e >>= storeToVarField ptrvar field
     gcondelse c t f
      | Just False <- sc = withScope (genStmts [f])
      | Just True <- sc = withScope (genStmts [t])
@@ -229,24 +241,47 @@ genStmts (s:ss) = case s of
             ]
       genStmts [While cond itbody]
 
+mapType0 :: TypesLayouts -> Type -> IR.Type
+mapType0 lay = mapExpandedType . expandType lay
+
 -- | Maps a Javalette type to the corresponding IR type.
-mapType :: MonadReader GlobalEnv m => Type -> m IR.Type
+mapType :: MonadReader (GlobalEnv TypesLayouts) m => Type -> m IR.Type
 mapType t = do
-  l <- getLookupStruct'
-  return $ mapType0 (l$) t
+  l <- askExtra
+  return $ mapType0 l t
 
-mapType0 :: (String -> [IR.Type]) -> Type -> IR.Type
-mapType0 structs ty = case ty of
-  Int                             ->  int64Type
-  Double                          ->  doubleType
-  Void                            ->  voidType
-  Bool                            ->  boolType
-  String                          ->  stringType
-  Array (mapType0 structs -> r)   -> arrayOfType r
-  Pointer (mapType0 structs -> t) -> IR.Pointer t
-  CustomTy (Ident tyname)         -> IR.Struct (structs tyname)
+-- | Makes a type explicit.
+expandType :: TypesLayouts -> Type -> Type
+expandType l@TyLay{..} ty = case ty of
+  CustomTy name -> fromMaybe (notfound name)
+    $ listToMaybe $ catMaybes
+    [Struct name . map expandItem <$> Map.lookup name _structs]
+  Pointer t -> Pointer (expandType l t)
+  Array t -> Array (expandType l t)
+  _             -> ty
+  where
+    expandItem (DeclItem ty idens) = DeclItem (expandType l ty) idens
+    notfound name = error $ unlines ["type " ++ show name ++ " not found"
+                                    , "layouts: " ++ show l]
 
-genVoidExp :: forall m. (MonadReader GlobalEnv m, MonadState CS m) => Expr -> m ()
+
+mapExpandedType :: Type -> IR.Type
+mapExpandedType ty = case ty of
+  Int               -> int64Type
+  Double            -> doubleType
+  Void              -> voidType
+  Bool              -> boolType
+  String            -> stringType
+  Array (go -> r)   -> arrayOfType r
+  Pointer (go -> t) -> IR.Pointer t
+  Struct _ items    -> IR.StructNamed [ (i, mapExpandedType t)
+                                      | DeclItem t idens <- items
+                                      , Ident i <- idens ]
+  CustomTy _        -> error "custom type"
+  where go = mapExpandedType
+
+genVoidExp :: forall m. (MonadReader (GlobalEnv TypesLayouts) m, MonadState CS m)
+  => Expr -> m ()
 genVoidExp e = case e of
   EApp (Ident fun) args -> do
     retty <- lookupRetType fun
@@ -259,10 +294,11 @@ genVoidExp e = case e of
       rargs <- mapM genExp args
       callVoid fun rargs
 
-genExp' :: (MonadReader GlobalEnv m, MonadState CS m) => Expr -> m IR.Value
+genExp' :: (MonadReader (GlobalEnv TypesLayouts) m, MonadState CS m) => Expr -> m IR.Value
 genExp' e = snd <$> genExp e
 
-genExp :: forall m. (MonadReader GlobalEnv m, MonadState CS m) => Expr -> m (IR.Type, IR.Value)
+genExp :: forall m. (MonadReader (GlobalEnv TypesLayouts) m, MonadState CS m) =>
+  Expr -> m (IR.Type, IR.Value)
 genExp e = case e of
   ELitInt int           -> return (int64Type, IR.IntLit (fromInteger int))
   ELitDouble d          -> return (doubleType, IR.DoubleLit d)
@@ -282,7 +318,13 @@ genExp e = case e of
   ELength a             -> genExp a >>= loadArrayLen
   EArrIx a ixs          -> garrix a ixs
   EDeref e (Ident f)    -> gderef e f
+  ENew ptrty            -> gnew ptrty
   where
+    gnew jt = do
+      ty <- mapType jt
+      case ty of
+        IR.StructNamed fields -> allocateStruct fields
+        _ -> error $ "enew wrong type: " ++ show jt
     gderef e f = do
       struct <- genExp e
       loadField struct f

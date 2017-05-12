@@ -9,6 +9,7 @@ data Type =
   | Pointer Type
   | Array Int Type
   | Struct [Type]
+  | StructNamed [(String, Type)]
   deriving (Eq, Show)
 
 data Value =
@@ -150,12 +151,13 @@ ppValue v = case v of
 
 ppType :: Type -> String
 ppType t = case t of
-  VoidType      -> "void"
-  IntegerType n -> "i" ++ show n
-  DoubleType    -> "double"
-  Pointer t'    -> ppType t' ++ "*"
-  Array k e     -> "[" ++ show k ++ " x " ++ ppType e ++ "]"
-  Struct ts     -> "{" ++  commaSep (map ppType ts) ++ "}"
+  VoidType       -> "void"
+  IntegerType n  -> "i" ++ show n
+  DoubleType     -> "double"
+  Pointer t'     -> ppType t' ++ "*"
+  Array k e      -> "[" ++ show k ++ " x " ++ ppType e ++ "]"
+  Struct ts      -> "{" ++  commaSep (map ppType ts) ++ "}"
+  StructNamed ts -> ppType (Struct (map snd ts))
 
 ppAssigned :: (a -> String) -> Assigned a -> String
 ppAssigned pp a = case a of
@@ -201,8 +203,8 @@ ppInstruction i = case i of
   Bitcast t1 v1 t2 -> unwords ["bitcast", ppTypeValue (t1, v1), "to", ppType t2]
   TypeConstant ty -> unwords ["type", ppType ty]
   Insertvalue tyagg agg tyval val ix ->
-    unwords ["inservalue", ppTypeValue (tyagg, agg), ","
-            , ppTypeValue (tyval, val), show ix]
+    unwords ["insertvalue", ppTypeValue (tyagg, agg), ","
+            , ppTypeValue (tyval, val), ",", show ix]
   Extractvalue tyagg agg ix ->
     unwords ["extractvalue", ppTypeValue (tyagg, agg), ",", show ix]
   Verbatim v -> v

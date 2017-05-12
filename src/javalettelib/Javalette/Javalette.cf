@@ -87,6 +87,9 @@ Array.    Type ::= Type "[]" ;
 internal
 Pointer.  Type ::= Type ;
 
+internal
+Struct. Type ::= Ident [DeclItem] ;
+
 CustomTy. Type ::= Ident ;
 
 -- Expressions ---------------------------------------------
