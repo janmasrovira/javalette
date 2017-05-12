@@ -109,7 +109,7 @@ EApp.      Expr7 ::= Ident "(" [Expr] ")" ;
 
 EString.   Expr7 ::= String ;
 
-ELength.   Expr7 ::= Expr7 "." "length" ;
+EField.   Expr7 ::= Expr7 "." Ident ;
 
 EArrIx.    Expr7 ::= Expr7 [ArrayIx] ;
 

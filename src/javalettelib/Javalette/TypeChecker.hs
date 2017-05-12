@@ -429,11 +429,14 @@ inferExpr e' = case e' of
   ERel e1 rel e2 -> binRel (Ident (show rel)) e1 e2
   EAnd e1 e2 -> binBoolOp (Ident "(&&)") e1 e2
   EOr e1 e2 -> binBoolOp (Ident "(||)") e1 e2
-  ELength a -> do
-    ta <- inferExpr a
-    if isArrayType ta
-      then return Int
-      else errNoArray a
+  EField a f ->
+    case f of
+      (Ident "length") -> do
+        ta <- inferExpr a
+        if isArrayType ta
+          then return Int
+          else errNoArray a
+      _ -> errGeneric $ "wrong field " ++ show f
   EArrInit t (map unArrayIx -> dims) -> do
     when (isArrayType t) (errGeneric "expected non-array type")
     mapM_ (checkExpr Int) dims

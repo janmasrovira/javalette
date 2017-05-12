@@ -248,7 +248,7 @@ genStmts (s:ss) = case s of
       lenVar <- Ident <$> internalVar "len"  -- not strictly needed by I prefer to have it.
 
       genStmts [Decl (Array tvar) [Init arrVar earr]]
-      genStmts [Decl Int [Init lenVar (ELength (EVar arrVar)), NoInit ixVar]] -- ix initialized to 0 automatically.
+      genStmts [Decl Int [Init lenVar (EField (EVar arrVar) (Ident "length")), NoInit ixVar]] -- ix initialized to 0 automatically.
 
       let cond = ERel (EVar ixVar) LTH (EVar lenVar)
           itbody = BStmt $ Block [
@@ -275,17 +275,17 @@ genStmts (s:ss) = case s of
 
 mapType :: Type -> IR.Type
 mapType ty = case ty of
-  Int               -> int64Type
-  Double            -> doubleType
-  Void              -> voidType
-  Bool              -> boolType
-  String            -> stringType
-  Array (go -> r)   -> arrayOfType r
-  Pointer (go -> t) -> IR.Pointer t
+  Int                -> int64Type
+  Double             -> doubleType
+  Void               -> voidType
+  Bool               -> boolType
+  String             -> stringType
+  Array (go -> r)    -> arrayOfType r
+  Pointer (go -> t)  -> IR.Pointer t
   -- Struct _ items    -> IR.StructNamed [ (i, mapType t)
   --                                     | DeclItem t idens <- items
   --                                     , Ident i <- idens ]
-  CustomTy (Ident s)        -> IR.Declared (IR.LVar (structTypeName s))
+  CustomTy (Ident s) -> IR.Declared (IR.LVar (structTypeName s))
   where go = mapType
 
 structTypeName :: String -> String
@@ -327,18 +327,21 @@ genExp e = case e of
   EOr a b               -> glorand False a b
   EString str           -> getStringPtr str
   EArrInit t ixs        -> garrini t (map unArrayIx ixs)
-  ELength a             -> genExp a >>= loadArrayLen
+  EField a (Ident f)    -> gfield a f
   EArrIx a ixs          -> garrix a ixs
   EDeref e (Ident f)    -> gderef e f
   ENew ptrty            -> gnew ptrty
   ENullPtr ty           -> gnullptr ty
   where
+    gfield a f = case f of
+      "length" -> genExp a >>= loadArrayLen
+      _ -> error "unrecognized field"
     gnullptr jt = return $ nullptr (mapType jt)
     gnew (mapType -> ty) =
       case ty of
         IR.Declared tyref -> allocateStruct tyref
         -- IR.StructNamed fields -> allocateStruct fields
-        _                     -> error $ "enew wrong type: " ++ show ty
+        _                 -> error $ "enew wrong type: " ++ show ty
     gderef e f = do
       struct <- genExp e
       loadField struct f
