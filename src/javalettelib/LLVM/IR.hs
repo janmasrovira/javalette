@@ -9,7 +9,8 @@ data Type =
   | Pointer Type
   | Array Int Type
   | Struct [Type]
-  | StructNamed [(String, Type)]
+  -- | StructNamed [(String, Type)]
+  | Declared Value
   deriving (Eq, Show)
 
 data Value =
@@ -19,7 +20,7 @@ data Value =
   | DoubleLit Double
   | StringLit String
   | NullPtr
-  deriving (Show)
+  deriving (Show, Eq, Ord)
 
 type Label = String
 type Argument = (Type, String)
@@ -157,7 +158,8 @@ ppType t = case t of
   Pointer t'     -> ppType t' ++ "*"
   Array k e      -> "[" ++ show k ++ " x " ++ ppType e ++ "]"
   Struct ts      -> "{" ++  commaSep (map ppType ts) ++ "}"
-  StructNamed ts -> ppType (Struct (map snd ts))
+  -- StructNamed ts -> ppType (Struct (map snd ts))
+  Declared val   -> ppValue val
 
 ppAssigned :: (a -> String) -> Assigned a -> String
 ppAssigned pp a = case a of

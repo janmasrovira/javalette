@@ -61,8 +61,12 @@ pack:
 	cd $(handinDir) && rm -rf graderTestSuite $(jlcName) $(handinContents)
 
 # Debug
-.PHONY:
+.PHONY: run
 run: $(jlc)
 	$(jlc) -d -x $(JVL).jl
 	rm -f $(JVL).bc $(JVL).ln.bc $(JVL).o $(JVL).ln.o
 	./$(JVL).x
+
+.PHONY: llvm
+llvm: $(CC)
+	clang -S -emit-llvm $(CC).cc -o /dev/stdout

@@ -14,8 +14,6 @@ import           Data.Maybe
 import           Extra
 import           Javalette.Grammar.AbsJavalette
 
-import Debug.Trace
-
 data Error =
   Internal String
  | FunNotDef Ident
@@ -332,8 +330,6 @@ lookupVarType vl var = maybe (errVarNotDef var) return (vl var)
 
 -- | Substitutes typedef aliases with their real type.
 substAlias :: TypedefTable -> Program -> Program
-substAlias tbl _
-  | trace (show tbl) False = undefined
 substAlias tbl (Prog ds) = Prog (map godef ds)
   where
     godef d = case d of
