@@ -21,10 +21,6 @@ module LLVM.Gen (
   , lookupFun
   , lookupRetType
   , defineStrings
-  -- , getLookupStruct
-  -- , getLookupStruct'
-  -- , lookupStruct
-  -- , lookupStruct'
   -- * Types
   , voidType
   , int64Type
@@ -50,8 +46,6 @@ module LLVM.Gen (
   , loadVar
   , storeToVarField
   , loadField
-  -- , insertvalue
-  -- , extractvalue
   -- * Arrays
   , allocateArray
   , allocateStruct
@@ -358,16 +352,6 @@ storeToVarField ptrvar field val = do
   when (tyfield /= fst val) (error "field type != val type")
   store val ptr
 
-storeToVarField_old :: (MonadReader (GlobalEnv a) m, MonadState CS m)
-  => String -> String -> (Type, Value) -> m ()
-storeToVarField_old ptrvar field (tyval, val) = do
-  (Pointer structty@(Declared tyref), structptr) <- loadVar ptrvar
-  fields <- lookupStruct tyref
-  struct <- snd <$> load structty structptr -- struct = {..}
-  let ix = fst $ lookupFieldIx0 fields field
-  struct' <- insertvalue (structty, struct) (tyval, val) ix
-  store struct' structptr
-
 
 lookupFieldIx :: MonadReader (GlobalEnv a) m => Value -> String -> m (Int, Type)
 lookupFieldIx struct field = do
@@ -396,27 +380,6 @@ loadField :: (MonadState CS m, MonadReader (GlobalEnv a) m)
 loadField struct@(_tystructptr, _structptr) field = do
   (Pointer tyfield, ptr) <- getFieldPtr struct field
   load tyfield ptr
-
-
-loadField_old :: (MonadState CS m, MonadReader (GlobalEnv a) m)
-  => (Type, Value) -> String -> m (Type, Value)
-loadField_old (tystructptr, structptr) field = case tystructptr of
-  (Pointer tystruct@(Declared tyref)) -> do
-    struct <- load tystruct structptr
-    fields <- lookupStruct tyref
-    let (ix, tyfi) = lookupFieldIx0 fields field
-    (tyfi, ) <$> extractvalue struct ix
-    where
-  _   -> error $ "loadfield unexpected type: " ++ show tystructptr
-
-extractvalue :: MonadState CS m => (Type, Value) -> Int -> m Value
-extractvalue (tyagg, agg) ix = assign (Extractvalue tyagg agg ix)
-
--- | (tyagg, agg): type and value of the struct.
-insertvalue :: MonadState CS m =>
-  (Type, Value) -> (Type, Value) -> Int -> m (Type, Value)
-insertvalue (tyagg, agg) (tyval, val) ix =
-  (tyagg, ) <$> assign (Insertvalue tyagg agg tyval val ix)
 
 loadVar :: MonadState CS m => String -> m (Type, Value)
 loadVar var = do

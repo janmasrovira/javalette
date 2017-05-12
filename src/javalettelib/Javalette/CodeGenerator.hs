@@ -258,21 +258,6 @@ genStmts (s:ss) = case s of
             ]
       genStmts [While cond itbody]
 
--- | Makes a type explicit.
--- expandType_depre :: TypesLayouts -> Type -> Type
--- expandType_depre _ t | trace ("expand " ++ show t) False = undefined
--- expandType_depre l@TyLay{..} ty = case ty of
---   CustomTy name -> fromMaybe (notfound name)
---     $ listToMaybe $ catMaybes
---     [Struct name . map expandItem <$> Map.lookup name _structs]
---   Pointer t -> Pointer (expandType_depre l t)
---   Array t -> Array (expandType_depre l t)
---   _             -> ty
---   where
---     expandItem (DeclItem ty idens) = DeclItem (expandType_depre l ty) idens
---     notfound name = error $ unlines ["type " ++ show name ++ " not found"
---                                     , "layouts: " ++ show l]
-
 mapType :: Type -> IR.Type
 mapType ty = case ty of
   Int                -> int64Type
