@@ -278,7 +278,11 @@ mapType ty = case ty of
   where go = mapType
 
 structTypeName :: String -> String
-structTypeName struct = "struct." ++ struct
+structTypeName = ("struct." ++)
+
+-- | TODO: for now the implementation assumes strucTypeName = classTypeName
+classTypeName :: String -> String
+classTypeName = structTypeName
 
 genVoidExp :: forall m. (MonadReader (GlobalEnv TypesLayouts) m, MonadState CS m)
   => Expr -> m ()
@@ -321,6 +325,7 @@ genExp e = case e of
   EDeref e (Ident f)    -> gderef e f
   ENew ptrty            -> gnew ptrty
   ENullPtr ty           -> gnullptr ty
+  ESelf                 -> error "Invalid use of self"
   where
     gfield a f = case f of
       "length" -> genExp a >>= loadArrayLen

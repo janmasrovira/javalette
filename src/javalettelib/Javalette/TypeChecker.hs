@@ -7,7 +7,7 @@ module Javalette.TypeChecker where
 
 import           Control.Monad
 import           Control.Monad.Except
-import           Control.Monad.Extra            (unlessM)
+import           Control.Monad.Extra
 import           Control.Monad.Reader
 import           Control.Monad.State
 import           Data.Generics.Uniplate.Data
@@ -216,8 +216,8 @@ buildTypedefsTable (Prog ds) = foldM addTypedef mempty ds
 
 -- | Add a variable to the table.
 addVar :: (MonadReader MethodCtx m, MonadState VarTable m, MonadError Error m)
-  => Ident -> Type -> m ()
-addVar var t0 = do
+  => Type -> Ident -> m ()
+addVar t0 var = do
   vt@(vt0:_) <- get
   t <- toPointerIfObject t0
   let insertVar (vt0:vt) = put $ Map.insert var t vt0 : vt
@@ -226,14 +226,13 @@ addVar var t0 = do
     Nothing -> insertVar vt
     Just _  -> errDupVarDef var
 
+isClass :: MonadReader MethodCtx m => Ident -> m Bool
+isClass cl = Map.member cl <$> asks (_classtable . _defstable)
+
 toPointerIfObject :: MonadReader MethodCtx m => Type -> m Type
-toPointerIfObject ty = do
-  clt <- asks (_classtable . _defstable)
-  return $ case ty of
-    CustomTy obj
-      | Map.member obj clt -> Pointer ty
-      | otherwise -> ty
-    _ -> ty
+toPointerIfObject ty = case ty of
+    CustomTy cl -> ifM (isClass cl) (return (Pointer ty)) (return ty)
+    _ -> return ty
 
 -- | Create a function lookup from a table.
 varLookup :: MonadState VarTable m => m VarLookup
@@ -246,7 +245,10 @@ checkProgram :: MonadError Error m => Program -> m ()
 checkProgram p0 = do
   p1@(Prog ds) <- preprocess p0
   ft1 <- buildDefsTable p1
-  runReaderT (checkMainExists >> mapM_ checkTopFunDef ds) ft1
+  flip runReaderT ft1 $ do
+    checkMainExists
+    mapM_ checkTopFunDef ds
+    mapM_ checkClassDef ds
 
 preprocess :: MonadError Error m => Program -> m Program
 preprocess = substAliasProg
@@ -276,21 +278,35 @@ checkTopFunDef tdef = do
     _             -> return ()
 
 -- | Checks that a definition is type-correct.
-checkFunDef :: forall m. (MonadReader MethodCtx m, MonadError Error m) => FnDef -> m ()
-checkFunDef (FunDef ret fun args (Block s)) = do
-    void $ runStateT (mapM_ addArg args >> checkStmts ret s) [mempty]
+checkFunDef :: forall m. (MonadReader MethodCtx m, MonadError Error m)
+  => FnDef -> m ()
+checkFunDef = checkFunDef' []
+
+checkFunDef' :: forall m. (MonadReader MethodCtx m, MonadError Error m)
+  => [(Type, Ident)] -> FnDef -> m ()
+checkFunDef' inivars (FunDef ret fun args (Block s)) = do
+    void $ flip runStateT [mempty] $ do
+      mapM_ (uncurry addVar) inivars
+      withNewLevel $ do
+        mapM_ addArg args
+        checkStmts ret s
     unless (ret == Void) (checkReachRet fun s)
       where
-        addArg (Argument t var) = addVar var t
+        addArg (Argument t var) = addVar t var
+
 
 -- | Checks that a sequence of statements are type-correct.
 checkStmts :: (MonadState VarTable m, MonadReader MethodCtx m, MonadError Error m)
   => Type -> [Stmt] -> m ()
 checkStmts ret = mapM_ (checkStmt ret)
 
-checkClassDef :: forall m. (MonadReader MethodCtx m, MonadError Error m) => TopDef -> m ()
-checkClassDef (ClassDef nm items) = local (\ctx -> ctx{_class = Just name}) $
-  mapM_ checkFunDef methods
+checkClassDef :: forall m. (MonadReader DefsTable m, MonadError Error m) => TopDef -> m ()
+checkClassDef (ClassDef nm items) = do
+  defs <- ask
+  let ctx = MethodCtx { _class = Just name, _defstable = defs }
+      fields = fromMaybe (error "internal: class not found")
+        (_fields <$> Map.lookup name (_classtable defs))
+  flip runReaderT ctx $ mapM_ (checkFunDef' fields) methods
   where
     methods = [ m | ClassMethod m <- items ]
     name = case nm of
@@ -334,10 +350,10 @@ checkStmt ret stmt = void $ go stmt
         Decl ty itms -> mapM_ checkItem itms
           where checkItem itm =
                   case itm of
-                    NoInit var -> addVar var ty
+                    NoInit var -> addVar ty var
                     Init var e -> do
                       chkExpr ty e
-                      addVar var ty
+                      addVar ty var
         Ass var e -> do
           vl <- varLookup
           structs <- asks (_structtable . _defstable)
@@ -367,7 +383,7 @@ checkStmt ret stmt = void $ go stmt
           go (desugarDecr typ var)
         SIter t var arr s1 -> do
           checkExp (Array t) arr
-          withNewLevel (addVar var t >> checkStmt ret s1)
+          withNewLevel (addVar t var >> checkStmt ret s1)
       where
         getExprEnv = do
           vl <- varLookup
