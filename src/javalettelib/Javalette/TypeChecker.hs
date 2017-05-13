@@ -1,5 +1,6 @@
-{-# LANGUAGE RecordWildCards #-}
+{-# LANGUAGE TupleSections #-}
 {-# LANGUAGE FlexibleContexts    #-}
+{-# LANGUAGE RecordWildCards     #-}
 {-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE ViewPatterns        #-}
 module Javalette.TypeChecker where
@@ -59,8 +60,13 @@ data ClassInfo = ClassInfo {
   , _methods :: FunTable
   }
 
-data Env = Env {
-  _defstable   :: DefsTable
+data MethodCtx = MethodCtx {
+  _class       :: Maybe Ident
+  , _defstable :: DefsTable
+  }
+
+data ExprCtx = ExprCtx {
+  _methodctx   :: MethodCtx
   , _varlookup :: VarLookup
   }
 
@@ -137,12 +143,12 @@ buildFunTable (Prog ds) = foldM addDef predefinedFunTable ds
   where
     addDef tbl def =
       case def of
-        TopFunDef (FunDef ty name args _) ->
+        TopFunDef fdef@(FunDef _ name _ _) ->
           case insertLookup name signature tbl of
             (Nothing, t') -> return t'
             _             -> errDupFunDef name
           where
-            signature = (map argType args, ty)
+            signature = typeSignature fdef
         _ -> return tbl
 
 buildDefsTable :: MonadError Error m => Program -> m DefsTable
@@ -155,9 +161,28 @@ buildDefsTable p = do
 buildClassTable :: forall m. MonadError Error m => Program -> m ClassTable
 buildClassTable (Prog ds) = foldM addClass mempty ds
   where
-    addClass tbl (ClassDef name citems) = do
-      undefined
+    addClass tbl (ClassDef namep citems) =
+      case insertLookup name clinfo tbl of
+        (Nothing, t') -> return t'
+        _ -> errDupClass
+      where
+        clinfo = ClassInfo {..}
+        _fields = concatMap catDeclItem [ di | ClassField di <- citems ]
+        _methods = Map.fromList [ funSignature d | ClassMethod d <- citems ]
+        errDupClass = errGeneric $ "Duplicate class definition " ++ show name
+        (name, _parent) = case namep of
+          Parent a b -> (a, Just b)
+          NoParent a -> (a, Nothing)
     addClass tbl _ = return tbl
+
+catDeclItem :: DeclItem -> [(Type, Ident)]
+catDeclItem (DeclItem ty idens) = map (ty, ) idens
+
+funSignature :: FnDef -> (Ident, TypeSignature)
+funSignature (FunDef ret name args _) = (name, (map argType args, ret))
+
+typeSignature :: FnDef -> TypeSignature
+typeSignature = snd . funSignature
 
 buildStructTable :: forall m. MonadError Error m => Program -> m StructTable
 buildStructTable (Prog ds) = foldM addStruct mempty ds
@@ -210,7 +235,7 @@ checkProgram :: MonadError Error m => Program -> m ()
 checkProgram p0 = do
   p1@(Prog ds) <- preprocess p0
   ft1 <- buildDefsTable p1
-  runReaderT (checkMainExists >> mapM_ checkFunDef ds) ft1
+  runReaderT (checkMainExists >> mapM_ checkTopFunDef ds) ft1
 
 preprocess :: MonadError Error m => Program -> m Program
 preprocess = substAliasProg
@@ -227,19 +252,29 @@ checkMainExists = do
     _              -> errMainNotDef
   where mainFun = Ident "main"
 
+
+checkTopFunDef :: (MonadReader DefsTable m, MonadError Error m) => TopDef -> m ()
+checkTopFunDef tdef = do
+  funt <- ask
+  let methodctx = MethodCtx {
+        _class = Nothing
+        , _defstable = funt
+        }
+  case tdef of
+    TopFunDef def -> runReaderT (checkFunDef def) methodctx
+    _             -> return ()
+
 -- | Checks that a definition is type-correct.
-checkFunDef :: forall m. (MonadReader DefsTable m, MonadError Error m) => TopDef -> m ()
-checkFunDef def = case def of
-  TopFunDef (FunDef ret fun args (Block s)) -> do
+checkFunDef :: forall m. (MonadReader MethodCtx m, MonadError Error m) => FnDef -> m ()
+checkFunDef (FunDef ret fun args (Block s)) = do
     void $ runStateT (mapM_ addArg args >> checkStmts ret s) [mempty]
     unless (ret == Void) (checkReachRet fun s)
       where
         addArg :: forall m. (MonadError Error m, MonadState VarTable m) => Arg -> m ()
         addArg (Argument t var) = addVar var t
-  _ -> return ()
 
 -- | Checks that a sequence of statements are type-correct.
-checkStmts :: (MonadState VarTable m, MonadReader DefsTable m, MonadError Error m) => Type -> [Stmt] -> m ()
+checkStmts :: (MonadState VarTable m, MonadReader MethodCtx m, MonadError Error m) => Type -> [Stmt] -> m ()
 checkStmts ret = mapM_ (checkStmt ret)
 
 -- | Checks that each branch has a return.
@@ -265,7 +300,7 @@ staticEvalBool e = case e of
   _         -> Nothing
 
 -- | Checks that a statement is type-correct.
-checkStmt :: forall m. (MonadState VarTable m, MonadReader DefsTable m, MonadError Error m)
+checkStmt :: forall m. (MonadState VarTable m, MonadReader MethodCtx m, MonadError Error m)
   => Type -> Stmt -> m ()
 checkStmt ret stmt = void $ go stmt
   where
@@ -284,7 +319,7 @@ checkStmt ret stmt = void $ go stmt
                       addVar var ty
         Ass var e -> do
           vl <- varLookup
-          structs <- asks _structtable
+          structs <- asks (_structtable . _defstable)
           ty <- lookupLhsType structs vl var
           chkExp ty e
         VReturn
@@ -313,16 +348,16 @@ checkStmt ret stmt = void $ go stmt
           checkExp (Array t) arr
           withNewLevel (addVar var t >> checkStmt ret s1)
       where
-        getEnv = do
+        getExprEnv = do
           vl <- varLookup
           ft <- ask
-          return (Env ft vl)
+          return (ExprCtx ft vl)
         checkCond = chkExp Bool
         chkExp e ty = do
-          env <- getEnv
+          env <- getExprEnv
           runReaderT (checkExpr e ty) env
-        checkExp t e = getEnv >>= runReaderT (checkExpr t e)
-        infExp e = getEnv >>= runReaderT (inferExpr e)
+        checkExp t e = getExprEnv >>= runReaderT (checkExpr t e)
+        infExp e = getExprEnv >>= runReaderT (inferExpr e)
         oneOfType typ =
           case typ of
             Double -> ELitDouble 1
@@ -341,7 +376,7 @@ withNewLevel ma = pushLevel >> ma <* popLevel
     popLevel = modify tail
 
 -- | Checks that an expression is type-correct and it has the given type.
-checkExpr :: (MonadReader Env m, MonadError Error m) => Type -> Expr -> m ()
+checkExpr :: (MonadReader ExprCtx m, MonadError Error m) => Type -> Expr -> m ()
 checkExpr texpected e = do
   t <- inferExpr e
   unless (t == texpected) (errWrongTypeExpect texpected e t)
@@ -355,13 +390,13 @@ substAlias :: TypedefTable -> Program -> Program
 substAlias tbl (Prog ds) = Prog (map godef ds)
   where
     godef d = case d of
-      TypeDef{} -> d
-      TopFunDef fn -> TopFunDef (gofundef fn)
+      TypeDef{}            -> d
+      TopFunDef fn         -> TopFunDef (gofundef fn)
       StructDef name items -> StructDef name (map goditem items)
-      ClassDef name items -> ClassDef name (map gocitem items)
+      ClassDef name items  -> ClassDef name (map gocitem items)
     gocitem :: ClassItem -> ClassItem
     gocitem i = case i of
-      ClassField d -> ClassField (goditem d)
+      ClassField d   -> ClassField (goditem d)
       ClassMethod fn -> ClassMethod (gofundef fn)
     gofundef (FunDef t name args blk) = FunDef (got t) name (map goarg args) (goblk blk)
     goditem :: DeclItem -> DeclItem
@@ -421,13 +456,11 @@ lookupStruct :: MonadError Error m => StructTable -> Ident -> m (Map Ident Type)
 lookupStruct t struct =
   fromMaybe (errStructNotDef struct) (return <$> Map.lookup struct t)
 
-
--- TODO: replace [a] for Int ??
-arrayElementType :: Type -> [a] -> Maybe Type
-arrayElementType tyarr ixs = iteratekM (length ixs) unArrayType tyarr
+arrayElementType :: Type -> Int -> Maybe Type
+arrayElementType tyarr dims = iteratekM dims unArrayType tyarr
 
 -- | Infer the type of an expression.
-inferExpr :: forall m. (MonadReader Env m, MonadError Error m) => Expr -> m Type
+inferExpr :: forall m. (MonadReader ExprCtx m, MonadError Error m) => Expr -> m Type
 inferExpr e' = case e' of
   ELitTrue     -> return Bool
   ELitFalse    -> return Bool
@@ -442,7 +475,7 @@ inferExpr e' = case e' of
     vl <- asks _varlookup
     lookupVarType vl var
   EApp f e2 -> do
-    ft <- asks (_funtable . _defstable)
+    ft <- asks (_funtable . _defstable . _methodctx)
     case Map.lookup f ft of
       Just (fargs, ret) -> do
         t2 <- mapM inferExpr e2
@@ -472,10 +505,10 @@ inferExpr e' = case e' of
   EArrIx e (map unArrayIx -> eixs) -> do
     te <- inferExpr e
     mapM_ (checkExpr Int) eixs
-    maybe (errGeneric "too many indices") return (arrayElementType te eixs)
+    maybe (errGeneric "too many indices") return (arrayElementType te (length eixs))
   EDeref e field -> do
     te <- inferExpr e
-    structs <- asks (_structtable . _defstable)
+    structs <- asks (_structtable . _defstable . _methodctx)
     case te of
       Pointer (CustomTy structName) -> lookupFieldType structs structName field
       _ -> errWrongType e' "The type of the expression should be a pointer to a struct"

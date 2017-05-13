@@ -345,13 +345,10 @@ storeToVar var val = do
 storeToVarField :: (MonadReader (GlobalEnv a) m, MonadState CS m)
   => String -> String -> (Type, Value) -> m ()
 storeToVarField ptrvar field val = do
-  struct@(_tystructptr@(Pointer (Declared tyref)), _structptr) <- loadVar ptrvar
-  fields <- lookupStruct tyref
-  let ix = fst $ lookupFieldIx0 fields field
+  struct <- loadVar ptrvar
   (Pointer tyfield, ptr) <- getFieldPtr struct field
   when (tyfield /= fst val) (error "field type != val type")
   store val ptr
-
 
 lookupFieldIx :: MonadReader (GlobalEnv a) m => Value -> String -> m (Int, Type)
 lookupFieldIx struct field = do
