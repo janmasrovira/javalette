@@ -1,3 +1,4 @@
+{-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE FlexibleContexts    #-}
 {-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE ViewPatterns        #-}
@@ -42,12 +43,20 @@ type TypeSignature = ([Type], Type)
 type FunTable = Map Ident TypeSignature
 type StructTable = Map Ident (Map Ident Type)
 type TypedefTable = Map Ident Type
+type ClassTable = Map Ident ClassInfo
 type Level = Int
 
 -- | static env
 data DefsTable = DefsTable {
   _funtable      :: FunTable
   , _structtable :: StructTable
+  , _classtable  :: ClassTable
+  }
+
+data ClassInfo = ClassInfo {
+  _parent    :: Maybe Ident
+  , _fields  :: [(Type, Ident)]
+  , _methods :: FunTable
   }
 
 data Env = Env {
@@ -63,12 +72,6 @@ predefinedFunTable = Map.fromList [
   , (Ident "readDouble", ([], Double))
   , (Ident "printString", ([String], Void))
   ]
-
-predefinedDefsTable :: DefsTable
-predefinedDefsTable = DefsTable {
-  _funtable = predefinedFunTable
-  , _structtable = mempty
-  }
 
 errDupFunDef :: MonadError Error m => Ident -> m a
 errDupFunDef = throwError . DupFunDef
@@ -129,29 +132,48 @@ argType :: Arg -> Type
 argType (Argument t _) = t
 
 -- | Scans the types of all definitions.
-buildDefsTable :: forall m. MonadError Error m => Program -> m DefsTable
-buildDefsTable (Prog ds) = foldM addDef predefinedDefsTable ds
+buildFunTable :: forall m. MonadError Error m => Program -> m FunTable
+buildFunTable (Prog ds) = foldM addDef predefinedFunTable ds
   where
-    addDef defstbl def =
+    addDef tbl def =
       case def of
-        FnDef ty name args _ ->
-          case insertLookup name signature (_funtable defstbl) of
-            (Nothing, t') -> return defstbl {_funtable = t'}
+        TopFunDef (FunDef ty name args _) ->
+          case insertLookup name signature tbl of
+            (Nothing, t') -> return t'
             _             -> errDupFunDef name
           where
             signature = (map argType args, ty)
-        TypeDef _ _ -> return defstbl
-        StructDef name items -> do
-          when (name `Map.member` _structtable defstbl) (errDupStructDef name)
-          structInfo <- foldM addItem mempty items
-          return defstbl {_structtable = Map.insert name structInfo (_structtable defstbl)}
-            where
-              addItem t (DeclItem ty idents) = foldM (addField ty) t idents
-              addField :: Type -> Map Ident Type -> Ident -> m (Map Ident Type)
-              addField ty t ident =
-                case insertLookup ident ty t of
-                  (Nothing, t') -> return t'
-                  _             -> errDupField ident
+        _ -> return tbl
+
+buildDefsTable :: MonadError Error m => Program -> m DefsTable
+buildDefsTable p = do
+  _funtable <- buildFunTable p
+  _structtable <- buildStructTable p
+  _classtable <- buildClassTable p
+  return DefsTable{..}
+
+buildClassTable :: forall m. MonadError Error m => Program -> m ClassTable
+buildClassTable (Prog ds) = foldM addClass mempty ds
+  where
+    addClass tbl (ClassDef name citems) = do
+      undefined
+    addClass tbl _ = return tbl
+
+buildStructTable :: forall m. MonadError Error m => Program -> m StructTable
+buildStructTable (Prog ds) = foldM addStruct mempty ds
+  where
+    addStruct tbl (StructDef name items) = do
+      when (name `Map.member` tbl) (errDupStructDef name)
+      structInfo <- foldM addItem mempty items
+      return $ Map.insert name structInfo tbl
+        where
+          addItem t (DeclItem ty idents) = foldM (addField ty) t idents
+          addField :: Type -> Map Ident Type -> Ident -> m (Map Ident Type)
+          addField ty t ident =
+            case insertLookup ident ty t of
+              (Nothing, t') -> return t'
+              _             -> errDupField ident
+    addStruct tbl _ = return tbl
 
 -- TODO: add support for transitive typedefs.
 buildTypedefsTable :: MonadError Error m => Program -> m (Map Ident Type)
@@ -188,7 +210,7 @@ checkProgram :: MonadError Error m => Program -> m ()
 checkProgram p0 = do
   p1@(Prog ds) <- preprocess p0
   ft1 <- buildDefsTable p1
-  runReaderT (checkMain >> mapM_ checkDef ds) ft1
+  runReaderT (checkMainExists >> mapM_ checkFunDef ds) ft1
 
 preprocess :: MonadError Error m => Program -> m Program
 preprocess = substAliasProg
@@ -197,8 +219,8 @@ substAliasProg :: MonadError Error m => Program -> m Program
 substAliasProg p = (`substAlias`p) <$> buildTypedefsTable p
 
 -- | Checks that the main function is defined.
-checkMain :: (MonadReader DefsTable m, MonadError Error m) => m ()
-checkMain = do
+checkMainExists :: (MonadReader DefsTable m, MonadError Error m) => m ()
+checkMainExists = do
   ft <- asks _funtable
   case Map.lookup mainFun ft of
     Just ([], Int) -> return ()
@@ -206,15 +228,15 @@ checkMain = do
   where mainFun = Ident "main"
 
 -- | Checks that a definition is type-correct.
-checkDef :: forall m. (MonadReader DefsTable m, MonadError Error m) => TopDef -> m ()
-checkDef (FnDef ret fun args (Block s)) = do
-  void $ runStateT (mapM_ addArg args >> checkStmts ret s) [mempty]
-  unless (ret == Void) (checkReachRet fun s)
-    where
-      addArg :: forall m. (MonadError Error m, MonadState VarTable m) => Arg -> m ()
-      addArg (Argument t var) = addVar var t
-checkDef TypeDef{} = return ()
-checkDef StructDef{} = return ()
+checkFunDef :: forall m. (MonadReader DefsTable m, MonadError Error m) => TopDef -> m ()
+checkFunDef def = case def of
+  TopFunDef (FunDef ret fun args (Block s)) -> do
+    void $ runStateT (mapM_ addArg args >> checkStmts ret s) [mempty]
+    unless (ret == Void) (checkReachRet fun s)
+      where
+        addArg :: forall m. (MonadError Error m, MonadState VarTable m) => Arg -> m ()
+        addArg (Argument t var) = addVar var t
+  _ -> return ()
 
 -- | Checks that a sequence of statements are type-correct.
 checkStmts :: (MonadState VarTable m, MonadReader DefsTable m, MonadError Error m) => Type -> [Stmt] -> m ()
@@ -334,8 +356,14 @@ substAlias tbl (Prog ds) = Prog (map godef ds)
   where
     godef d = case d of
       TypeDef{} -> d
-      FnDef t name args blk -> FnDef (got t) name (map goarg args) (goblk blk)
+      TopFunDef fn -> TopFunDef (gofundef fn)
       StructDef name items -> StructDef name (map goditem items)
+      ClassDef name items -> ClassDef name (map gocitem items)
+    gocitem :: ClassItem -> ClassItem
+    gocitem i = case i of
+      ClassField d -> ClassField (goditem d)
+      ClassMethod fn -> ClassMethod (gofundef fn)
+    gofundef (FunDef t name args blk) = FunDef (got t) name (map goarg args) (goblk blk)
     goditem :: DeclItem -> DeclItem
     goditem (DeclItem ty idents) = DeclItem (got ty) idents
     goblk :: Blk -> Blk
@@ -345,7 +373,7 @@ substAlias tbl (Prog ds) = Prog (map godef ds)
     goitem :: Item -> Item
     goitem i = case i of
       Init v e -> Init v (goexp e)
-      _ -> i
+      _        -> i
     gostm :: Stmt -> Stmt
     gostm s = case s of
       Decl ty items  -> Decl (got ty) (map goitem items)

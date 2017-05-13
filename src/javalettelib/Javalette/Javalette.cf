@@ -4,11 +4,15 @@ entrypoints Program ;
 
 Prog.   Program ::= [TopDef] ;
 
-FnDef.	   TopDef ::= Type Ident "(" [Arg] ")" Blk ;
+FunDef.    FnDef ::= Type Ident "(" [Arg] ")" Blk ;
+
+TopFunDef. TopDef ::= FnDef ;
 
 StructDef. TopDef ::= "struct" Ident "{" [DeclItem] "}" ";" ;
 
 TypeDef.   TopDef ::= "typedef" "struct" Ident "*" Ident ";" ;
+
+ClassDef.  TopDef ::= "class" ClassName "{" [ClassItem] "}" ;
 
 separator nonempty TopDef "" ;
 
@@ -21,6 +25,19 @@ DeclItem. DeclItem ::= Type [Ident] ";" ;
 separator DeclItem "" ;
 
 separator nonempty Ident "," ;
+
+-- Classes -------------------------------------------------
+
+Parent.   ClassName ::= Ident "extends" Ident ;
+
+NoParent. ClassName ::= Ident ;
+
+
+ClassField. ClassItem ::= DeclItem ;
+
+ClassMethod. ClassItem ::= FnDef ;
+
+separator ClassItem "" ;
 
 -- statements ----------------------------------------------
 

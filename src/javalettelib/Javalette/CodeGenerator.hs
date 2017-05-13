@@ -54,7 +54,7 @@ codeGen p0 = execLS $ do
               = [ (i, ty) | (Ident i) <- idens ]
         typesLayouts :: TypesLayouts
         typesLayouts = TyLay {..}
-        _structs :: Map Ident [DeclItem]
+        _structs :: Map Ident [DeclItem] -- TODO: currently unused
         _structs= Map.fromList
           [ (s, fields) | StructDef s fields <- ds ]
         funTable = Map.union importedFuns (Map.fromList (mapMaybe funSig ds))
@@ -66,10 +66,9 @@ codeGen p0 = execLS $ do
         getArgType (Argument ty _) = mapType ty
     externals = sequence_ [
       declare retty fun args | (fun, (retty, args)) <- externalSigs]
-    declareStructs = do
-      a <- Map.assocs <$> asksExtra _structs
+    declareStructs =
       sequence_ [ typedef (structTypeName i) types
-                | (Ident i, ditems) <- a
+                | (Ident i, ditems) <-  [ (s, fs) | StructDef s fs <- ds ]
                 , let types = concatMap
                         (\(DeclItem ty idens) ->
                            (replicate (length idens) (mapType ty))) ditems
