@@ -34,7 +34,7 @@ codeGen p0 = execLS $ do
   (`runReaderT` glenv strTable) $ do
     externals
     declareStructs
-    mapM_ genFnDef ds
+    mapM_ genTopFunDef ds
   where
     p@(Prog ds) = case runExcept (preprocess p0) of
       Left e  -> error $ "preprocess " ++ show e
@@ -60,7 +60,7 @@ codeGen p0 = execLS $ do
         funTable = Map.union importedFuns (Map.fromList (mapMaybe funSig ds))
         funSig topdef =
           case topdef of
-            FnDef (mapType -> t) (Ident fun) (map getArgType -> tys) _ ->
+            TopFunDef (FunDef (mapType -> t) (Ident fun) (map getArgType -> tys) _) ->
               Just (fun, (t, tys))
             _ -> Nothing
         getArgType (Argument ty _) = mapType ty
@@ -91,9 +91,14 @@ codeGen p0 = execLS $ do
 collectStrings :: Program -> [String]
 collectStrings (Prog ds) = nubOrd $ concatMap godef ds
   where
+    gofundef (FunDef _ _ _ (Block s)) = concatMap gostm s
     godef topdef = case topdef of
-      FnDef _ _ _ (Block s) -> concatMap gostm s
-      _                     -> []
+      TopFunDef fndef   -> gofundef fndef
+      ClassDef _ citems -> concatMap gocitem citems
+      _                 -> []
+    gocitem it = case it of
+      ClassMethod m -> gofundef m
+      _             -> []
     gostm stm = case stm of
       BStmt (Block ss) -> concatMap gostm ss
       Cond _ s         -> gostm s
@@ -106,10 +111,10 @@ collectStrings (Prog ds) = nubOrd $ concatMap godef ds
       EApp _ [EString s] -> [s]
       _                  -> []
 
-genFnDef :: (MonadReader (GlobalEnv TypesLayouts) m, MonadWriter [IR.TopDef] m)
+genTopFunDef :: (MonadReader (GlobalEnv TypesLayouts) m, MonadWriter [IR.TopDef] m)
   => TopDef -> m ()
-genFnDef topdef = case topdef of
-  FnDef (mapType -> t) (Ident fun) args (Block body) -> do
+genTopFunDef topdef = case topdef of
+  TopFunDef (FunDef (mapType -> t) (Ident fun) args (Block body)) -> do
     genv <- ask
     let (rargs, blocks) = gbody genv
     define t fun rargs blocks
@@ -319,7 +324,7 @@ genExp e = case e of
   where
     gfield a f = case f of
       "length" -> genExp a >>= loadArrayLen
-      _ -> error "unrecognized field"
+      _        -> error "unrecognized field"
     gnullptr jt = return $ nullptr (mapType jt)
     gnew (mapType -> ty) =
       case ty of

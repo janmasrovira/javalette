@@ -1,12 +1,13 @@
-{-# LANGUAGE TupleSections #-}
 {-# LANGUAGE FlexibleContexts    #-}
 {-# LANGUAGE RecordWildCards     #-}
 {-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE TupleSections       #-}
 {-# LANGUAGE ViewPatterns        #-}
 module Javalette.TypeChecker where
 
 import           Control.Monad
 import           Control.Monad.Except
+import           Control.Monad.Extra            (unlessM)
 import           Control.Monad.Reader
 import           Control.Monad.State
 import           Data.Generics.Uniplate.Data
@@ -164,7 +165,7 @@ buildClassTable (Prog ds) = foldM addClass mempty ds
     addClass tbl (ClassDef namep citems) =
       case insertLookup name clinfo tbl of
         (Nothing, t') -> return t'
-        _ -> errDupClass
+        _             -> errDupClass
       where
         clinfo = ClassInfo {..}
         _fields = concatMap catDeclItem [ di | ClassField di <- citems ]
@@ -214,15 +215,25 @@ buildTypedefsTable (Prog ds) = foldM addTypedef mempty ds
         _ -> return tbl
 
 -- | Add a variable to the table.
-addVar :: (MonadState VarTable m, MonadError Error m) => Ident -> Type -> m ()
-addVar var t = do
+addVar :: (MonadReader MethodCtx m, MonadState VarTable m, MonadError Error m)
+  => Ident -> Type -> m ()
+addVar var t0 = do
   vt@(vt0:_) <- get
+  t <- toPointerIfObject t0
+  let insertVar (vt0:vt) = put $ Map.insert var t vt0 : vt
+      insertVar _        = error "empty VarTable stack"
   case Map.lookup var vt0 of
     Nothing -> insertVar vt
     Just _  -> errDupVarDef var
-  where
-    insertVar (vt0:vt) = put $ Map.insert var t vt0 : vt
-    insertVar _        = error "empty VarTable stack"
+
+toPointerIfObject :: MonadReader MethodCtx m => Type -> m Type
+toPointerIfObject ty = do
+  clt <- asks (_classtable . _defstable)
+  return $ case ty of
+    CustomTy obj
+      | Map.member obj clt -> Pointer ty
+      | otherwise -> ty
+    _ -> ty
 
 -- | Create a function lookup from a table.
 varLookup :: MonadState VarTable m => m VarLookup
@@ -270,12 +281,22 @@ checkFunDef (FunDef ret fun args (Block s)) = do
     void $ runStateT (mapM_ addArg args >> checkStmts ret s) [mempty]
     unless (ret == Void) (checkReachRet fun s)
       where
-        addArg :: forall m. (MonadError Error m, MonadState VarTable m) => Arg -> m ()
         addArg (Argument t var) = addVar var t
 
 -- | Checks that a sequence of statements are type-correct.
-checkStmts :: (MonadState VarTable m, MonadReader MethodCtx m, MonadError Error m) => Type -> [Stmt] -> m ()
+checkStmts :: (MonadState VarTable m, MonadReader MethodCtx m, MonadError Error m)
+  => Type -> [Stmt] -> m ()
 checkStmts ret = mapM_ (checkStmt ret)
+
+checkClassDef :: forall m. (MonadReader MethodCtx m, MonadError Error m) => TopDef -> m ()
+checkClassDef (ClassDef nm items) = local (\ctx -> ctx{_class = Just name}) $
+  mapM_ checkFunDef methods
+  where
+    methods = [ m | ClassMethod m <- items ]
+    name = case nm of
+      Parent a _ -> a
+      NoParent a -> a
+checkClassDef _ = return ()
 
 -- | Checks that each branch has a return.
 checkReachRet :: forall m. MonadError Error m => Ident -> [Stmt] -> m ()
@@ -308,24 +329,24 @@ checkStmt ret stmt = void $ go stmt
     go s =
       case s of
         Empty -> return ()
-        SExp e -> void $ infExp e
+        SExp e -> chkExpr Void e
         BStmt (Block b) -> gos1 b
         Decl ty itms -> mapM_ checkItem itms
           where checkItem itm =
                   case itm of
                     NoInit var -> addVar var ty
                     Init var e -> do
-                      chkExp ty e
+                      chkExpr ty e
                       addVar var ty
         Ass var e -> do
           vl <- varLookup
           structs <- asks (_structtable . _defstable)
           ty <- lookupLhsType structs vl var
-          chkExp ty e
+          chkExpr ty e
         VReturn
           | ret == Void -> return ()
           | otherwise -> errVoidRet
-        Return e -> chkExp ret e
+        Return e -> chkExpr ret e
         Cond c b -> do
           checkCond c
           go1 b
@@ -352,10 +373,11 @@ checkStmt ret stmt = void $ go stmt
           vl <- varLookup
           ft <- ask
           return (ExprCtx ft vl)
-        checkCond = chkExp Bool
-        chkExp e ty = do
+        checkCond = chkExpr Bool
+        chkExpr :: Type -> Expr -> m ()
+        chkExpr ty e = do
           env <- getExprEnv
-          runReaderT (checkExpr e ty) env
+          runReaderT (checkExpr ty e) env
         checkExp t e = getExprEnv >>= runReaderT (checkExpr t e)
         infExp e = getExprEnv >>= runReaderT (inferExpr e)
         oneOfType typ =
@@ -379,7 +401,7 @@ withNewLevel ma = pushLevel >> ma <* popLevel
 checkExpr :: (MonadReader ExprCtx m, MonadError Error m) => Type -> Expr -> m ()
 checkExpr texpected e = do
   t <- inferExpr e
-  unless (t == texpected) (errWrongTypeExpect texpected e t)
+  unlessM (texpected >== t) (errWrongTypeExpect texpected e t)
 
 -- | Lookup the type of a variable.
 lookupVarType :: MonadError Error m => VarLookup -> Ident -> m Type
@@ -476,13 +498,11 @@ inferExpr e' = case e' of
     lookupVarType vl var
   EApp f e2 -> do
     ft <- asks (_funtable . _defstable . _methodctx)
-    case Map.lookup f ft of
-      Just (fargs, ret) -> do
-        t2 <- mapM inferExpr e2
-        if t2 == fargs
-          then return ret
-          else errBadArgs f [fargs] t2
-      _ -> errFunNotDef f
+    (fargs, ret) <- lookupFunction ft f
+    t2 <- mapM inferExpr e2
+    if t2 == fargs
+      then return ret
+      else errBadArgs f [fargs] t2
   EMul e1 op e2 -> binNumOp (Right op) e1 e2
   EAdd e1 op e2 -> binNumOp (Left op) e1 e2
   Neg e -> unNumOp (Ident "neg") e
@@ -512,6 +532,16 @@ inferExpr e' = case e' of
     case te of
       Pointer (CustomTy structName) -> lookupFieldType structs structName field
       _ -> errWrongType e' "The type of the expression should be a pointer to a struct"
+  EMethod callee fun eargs -> case callee of
+    ESelf -> error "to be implemented"
+    _ -> do
+      obj <- inferExpr callee
+      case obj of
+        Pointer (CustomTy className) -> do
+          args <- mapM inferExpr eargs
+          undefined
+        _ -> errGeneric $ "expected a reference to an object: " ++ show e'
+  ESelf -> errGeneric "invalid use of self"
   where
     binBoolOp op e1 e2 = do
       t1 <- inferExpr e1
@@ -547,6 +577,33 @@ inferExpr e' = case e' of
         (Double, Double)
           | isOverloaded op -> return Double
         _ -> errBadArgs (Ident $ show op) [[Double, Double], [Int, Int]] [t1, t2]
+
+lookupClassMethod :: MonadError Error m =>
+  ClassTable -> Ident -> Ident -> m TypeSignature
+lookupClassMethod t cl meth = case Map.lookup cl t of
+  Just ClassInfo{..} -> case Map.lookup meth _methods of
+    Just sig -> return sig
+    _ -> case _parent of
+      Just p -> lookupClassMethod t p meth
+      _      -> errGeneric $ "Method not defined: " ++ show meth
+  _ -> errGeneric $ "Class not defined: " ++ show cl
+
+-- | Returns True when a >= b (i.e. a is equal to or is a superclass of b)
+(>==) :: MonadReader ExprCtx m => Type -> Type -> m Bool
+a >== b
+  | a == b = return True
+  | Pointer (CustomTy ra) <- a
+  , Pointer (CustomTy rb) <- b = undefined
+  | otherwise = return False
+
+assignableFrom :: MonadReader ExprCtx m => Type -> Type -> m Bool
+assignableFrom = (>==)
+
+lookupFunction :: MonadError Error m => Map Ident a -> Ident -> m a
+lookupFunction ft f =
+  case Map.lookup f ft of
+    Just sig -> return sig
+    _        -> errFunNotDef f
 
 -- | Tells whether an operator is overloaded or not.
 isOverloaded :: Either AddOp MulOp -> Bool

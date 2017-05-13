@@ -122,11 +122,15 @@ ENew.      Expr7 ::= "new" Type ;
 
 ENullPtr.  Expr7 ::= "(" Type ")null" ;
 
+ESelf.     Expr7 ::= "self" ;
+
 EApp.      Expr7 ::= Ident "(" [Expr] ")" ;
 
 EString.   Expr7 ::= String ;
 
-EField.   Expr7 ::= Expr7 "." Ident ;
+EField.    Expr7 ::= Expr7 "." Ident ;
+
+EMethod.   Expr7 ::= Expr7 "." Ident "(" [Expr] ")" ;
 
 EArrIx.    Expr7 ::= Expr7 [ArrayIx] ;
 
