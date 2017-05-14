@@ -10,11 +10,11 @@ module LLVM.Gen (
   , runCS
   , CS
   , GlobalEnv
-  , IRClassInfo(..)
   , mkGEnv
   , execLS
   , askExtra
   , asksExtra
+  , readExtra
   -- * Top definitions
   , declare
   , define
@@ -121,27 +121,19 @@ data CS = CS {
   , _varTable          :: [Map String (Type, Value)]
   }
 
-data IRClassInfo = IRClassInfo {
-  _parent :: Maybe Value
-  , _fields :: [(Type, String)]
-  , _methods :: Map String (Type, [Type])
-  }
-
 data GlobalEnv a = GEnv {
   _funTable           :: Map String (Type, [Type])
   , _strTable         :: Map String (Type, Value)
   , _structTable      :: Map Value [(Type, String)] -- Value is the LVar with the type definition
-  , _classTable :: Map Value IRClassInfo
   , _extra            :: a
   }
 
 mkGEnv :: Map String (Type, [Type])
   -> Map String (Type, Value)
   -> Map Value [(Type, String)]
-  -> Map Value IRClassInfo
   -> a
   -> GlobalEnv a
-mkGEnv _funTable _strTable _structTable _classTable _extra =
+mkGEnv _funTable _strTable _structTable _extra =
   GEnv {..}
 
 askExtra :: MonadReader (GlobalEnv a) m => m a
@@ -149,6 +141,9 @@ askExtra = asks _extra
 
 asksExtra :: MonadReader (GlobalEnv a) m => (a -> b) -> m b
 asksExtra f = asks (f . _extra)
+
+readExtra :: MonadReader (GlobalEnv a) m => Reader a r -> m r
+readExtra f = runReader f <$> askExtra
 
 -- | Lookup struct layout.
 lookupStruct :: MonadReader (GlobalEnv a) m => Value -> m [(Type, String)]
@@ -165,7 +160,7 @@ lookupFun fun = do
   r <- Map.lookup fun <$> asks _funTable
   return $ fromMaybe (error ("function " ++ fun ++ " not defined")) r
 
-lookupRetType :: MonadReader (GlobalEnv a)  m => String -> m Type
+lookupRetType :: MonadReader (GlobalEnv a) m => String -> m Type
 lookupRetType fun = fst <$> lookupFun fun
 
 declare :: MonadWriter [TopDef] m => Type -> String -> [Argument] -> m ()
@@ -206,15 +201,16 @@ defineStrings strs = do
     vars = [ GVar $ "glob_str_" ++  show i | i <- [0..]]
 
 bindFields :: (MonadReader (GlobalEnv a) m, MonadState CS m)
-  => Value -> Type -> m ()
-bindFields thisptr classtype@(Declared classtypeval) = do
-  ixfields <- zip [1..]
+  => Bool -> Value -> Type -> m ()
+bindFields hassuper thisptr classtype@(Declared classtypeval) = do
+  ixfields <- zip [i0..]
     -- . _fields
     . fromMaybe (error $ "type not found" ++ show classtype)
     . Map.lookup classtypeval
     <$> asks _structTable
   mapM_ (bindField classtype thisptr) ixfields
-bindFields _ _ = error "wrong type"
+  where i0 = if hassuper then 1 else 0
+bindFields _ _ _ = error "wrong type"
 
 bindField :: MonadState CS m => Type -> Value -> (Int, (Type, String)) -> m ()
 bindField (Declared classtypeval) ptr (ix, (fieldty, name)) = do

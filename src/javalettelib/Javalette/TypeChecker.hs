@@ -214,8 +214,14 @@ buildTypedefsTable (Prog ds) = foldM addTypedef mempty ds
             _             -> errGeneric "duplicated alias definition"
         _ -> return tbl
 
+addVar_ :: (MonadReader MethodCtx m, MonadState VarTable m, MonadError Error m)
+  => Type -> Ident -> m ()
+addVar_ t0 var = do
+  ft <- asks _defstable
+  runReaderT (addVar t0 var) ft
+
 -- | Add a variable to the table.
-addVar :: (MonadReader MethodCtx m, MonadState VarTable m, MonadError Error m)
+addVar :: (MonadReader DefsTable m, MonadState VarTable m, MonadError Error m)
   => Type -> Ident -> m ()
 addVar t0 var = do
   vt@(vt0:_) <- get
@@ -226,10 +232,10 @@ addVar t0 var = do
     Nothing -> insertVar vt
     Just _  -> errDupVarDef var
 
-isClass :: MonadReader MethodCtx m => Ident -> m Bool
-isClass cl = Map.member cl <$> asks (_classtable . _defstable)
+isClass :: MonadReader DefsTable m => Ident -> m Bool
+isClass cl = Map.member cl <$> asks _classtable
 
-toPointerIfObject :: MonadReader MethodCtx m => Type -> m Type
+toPointerIfObject :: MonadReader DefsTable m => Type -> m Type
 toPointerIfObject ty = case ty of
     CustomTy cl -> ifM (isClass cl) (return (Pointer ty)) (return ty)
     _ -> return ty
@@ -286,13 +292,13 @@ checkFunDef' :: forall m. (MonadReader MethodCtx m, MonadError Error m)
   => [(Type, Ident)] -> FnDef -> m ()
 checkFunDef' inivars (FunDef ret fun args (Block s)) = do
     void $ flip runStateT [mempty] $ do
-      mapM_ (uncurry addVar) inivars
+      mapM_ (uncurry addVar_) inivars
       withNewLevel $ do
         mapM_ addArg args
         checkStmts ret s
     unless (ret == Void) (checkReachRet fun s)
       where
-        addArg (Argument t var) = addVar t var
+        addArg (Argument t var) = addVar_ t var
 
 
 -- | Checks that a sequence of statements are type-correct.
@@ -350,10 +356,10 @@ checkStmt ret stmt = void $ go stmt
         Decl ty itms -> mapM_ checkItem itms
           where checkItem itm =
                   case itm of
-                    NoInit var -> addVar ty var
+                    NoInit var -> addVar_ ty var
                     Init var e -> do
                       chkExpr ty e
-                      addVar ty var
+                      addVar_ ty var
         Ass var e -> do
           vl <- varLookup
           structs <- asks (_structtable . _defstable)
@@ -383,7 +389,7 @@ checkStmt ret stmt = void $ go stmt
           go (desugarDecr typ var)
         SIter t var arr s1 -> do
           checkExp (Array t) arr
-          withNewLevel (addVar t var >> checkStmt ret s1)
+          withNewLevel (addVar_ t var >> checkStmt ret s1)
       where
         getExprEnv = do
           vl <- varLookup
@@ -446,7 +452,7 @@ substAlias tbl (Prog ds) = Prog (map godef ds)
     goitem :: Item -> Item
     goitem i = case i of
       Init v e -> Init v (goexp e)
-      _        -> i
+      NoInit{} -> i
     gostm :: Stmt -> Stmt
     gostm s = case s of
       Decl ty items  -> Decl (got ty) (map goitem items)
@@ -555,7 +561,8 @@ inferExpr e' = case e' of
       case obj of
         Pointer (CustomTy className) -> do
           args <- mapM inferExpr eargs
-          undefined
+          classTable <- asks (_classtable . _defstable . _methodctx)
+          fst <$> lookupClassMethod classTable className fun
         _ -> errGeneric $ "expected a reference to an object: " ++ show e'
   ESelf -> errGeneric "invalid use of self"
   where
@@ -609,7 +616,7 @@ lookupClassMethod t cl meth = case Map.lookup cl t of
 a >== b
   | a == b = return True
   | Pointer (CustomTy ra) <- a
-  , Pointer (CustomTy rb) <- b = undefined
+  , Pointer (CustomTy rb) <- b = error "tbi: assignablefrom"
   | otherwise = return False
 
 assignableFrom :: MonadReader ExprCtx m => Type -> Type -> m Bool

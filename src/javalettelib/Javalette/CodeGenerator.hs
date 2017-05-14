@@ -24,42 +24,39 @@ import           LLVM.Gen                       as IR
 import qualified LLVM.IR                        as IR
 
 
-data TypesLayouts = TyLay {
-  _structs :: Map Ident [DeclItem]
-  }
-  deriving (Show)
-
 codeGen :: Program -> IR.Module
 codeGen p0 = execLS $ do
   strTable <- defineStrings globalStrings
   (`runReaderT` glenv strTable) $ do
     declareExternals
-    declareStructs
-    declareClasses
+    declareStructTypes
     genClassMethods
     mapM_ genTopFunDef topdefs
   where
     p@(Prog topdefs) = case runExcept (preprocess p0) of
       Left e  -> error $ "preprocess " ++ show e
       Right r -> r
-    glenv :: Map String (IR.Type, IR.Value) -> GlobalEnv TypesLayouts
-    glenv strTable = mkGEnv funTable strTable structTable irClassTable typesLayouts
+    declareStructTypes = sequence_ [ typedef val tys
+                                    | (val, map fst -> tys) <- Map.assocs structTable ]
+    structTable :: Map IR.Value [(IR.Type, String)]
+    structTable = Map.fromList $
+      [ (structTypeValue sname, catDecls decls)
+      | StructDef sname decls <- topdefs
+      ] ++
+      [ (structTypeValue cl, fields)
+      | (cl, clinfo) <- Map.assocs classTable
+      , let fields = consMaybe ((, "neverused") . structIRType <$> _parent clinfo)
+              [ (mapType ty, unIdent i) | (ty, i) <- _fields clinfo ] ]
       where
-        structTable :: Map IR.Value [(IR.Type, String)]
-        structTable = Map.fromList
-          [ (classTypeValue sname , catDecls decls)
-          | StructDef sname decls <- topdefs
-          ]
         catDecls :: [DeclItem] -> [(IR.Type, String)]
         catDecls = concatMap catDecl
           where
             catDecl (DeclItem (mapType -> ty) idens)
               = [ (ty, i) | (Ident i) <- idens ]
-        typesLayouts :: TypesLayouts
-        typesLayouts = TyLay {..}
-        _structs :: Map Ident [DeclItem] -- TODO: currently unused
-        _structs= Map.fromList
-          [ (s, fields) | StructDef s fields <- topdefs ]
+    glenv :: Map String (IR.Type, IR.Value) -> GlobalEnv DefsTable
+    glenv strTable = mkGEnv funTable strTable structTable defsTable
+      where
+        defsTable = unsafe $ buildDefsTable p
         funTable = Map.union importedFuns (Map.fromList (mapMaybe funSig topdefs))
         funSig topdef =
           case topdef of
@@ -69,20 +66,12 @@ codeGen p0 = execLS $ do
         getArgType (Argument ty _) = mapType ty
     declareExternals = sequence_ [
       declare retty fun args | (fun, (retty, args)) <- externalSigs]
-    declareClasses = mapM_ declareClass (Map.assocs classTable)
-      where
-        declareClass (cl, ClassInfo{..}) = typedef (classTypeValue cl) fieldsty
-          where fieldsty = consMaybe superClassTy [ mapType ty | (ty, _) <- _fields]
-                superClassTy = classIRType <$> _parent
+    -- declareClasses = mapM_ declareClass (Map.assocs classTable)
+    --   where
+    --     declareClass (cl, ClassInfo{..}) = typedef (structTypeValue cl) fieldsty
+    --       where fieldsty = consMaybe superClassTy [ mapType ty | (ty, _) <- _fields]
+    --             superClassTy = structIRType <$> _parent
     classTable = unsafe $ buildClassTable p
-    irClassTable = mapClassTable classTable
-    declareStructs =
-      sequence_ [ typedef (classTypeValue i) types
-                | (i, ditems) <-  [ (s, fs) | StructDef s fs <- topdefs ]
-                , let types = concatMap
-                        (\(DeclItem ty idens) ->
-                           (replicate (length idens) (mapType ty))) ditems
-                  ]
     genClassMethods = sequence_
       [ genClassMethod cl md
       | ClassDef (className -> cl) items <- topdefs
@@ -100,15 +89,6 @@ codeGen p0 = execLS $ do
       , ("mymalloc", (bytePointerType, args[(int64Type, "bytes")]))
       ]
       where args = map (second IR.LVar)
-
-mapClassTable :: ClassTable -> Map IR.Value IR.IRClassInfo
-mapClassTable t = Map.fromList []
-  where
-    mapClassInfo ClassInfo{..} = IR.IRClassInfo {
-      IR._parent = classTypeValue <$> _parent
-      , IR._fields = [ (mapType t, unIdent i) | (t, i) <- _fields ]
-      , IR._methods = undefined
-      }
 
 className :: ClassName -> Ident
 className (Parent a _) = a
@@ -139,7 +119,7 @@ collectStrings (Prog topdefs) = nubOrd $ concatMap godef topdefs
       EApp _ [EString s] -> [s]
       _                  -> []
 
-genTopFunDef :: (MonadReader (GlobalEnv TypesLayouts) m, MonadWriter [IR.TopDef] m)
+genTopFunDef :: (MonadReader (GlobalEnv DefsTable) m, MonadWriter [IR.TopDef] m)
   => TopDef -> m ()
 genTopFunDef topdef = case topdef of
   TopFunDef (FunDef (mapType -> t) (Ident fun) args (Block body)) -> do
@@ -149,29 +129,42 @@ genTopFunDef topdef = case topdef of
     where
   _ -> return ()
 
-genClassMethod :: (MonadReader (GlobalEnv TypesLayouts) m, MonadWriter [IR.TopDef] m)
+genClassMethod :: (MonadReader (GlobalEnv DefsTable) m, MonadWriter [IR.TopDef] m)
   => Ident -> FnDef -> m ()
-genClassMethod classname (FunDef (mapType -> t) (Ident fun) args (Block body)) = do
+genClassMethod classname (FunDef (mapType -> t) (Ident fun) explicitargs (Block body)) = do
   genv <- ask
-  let (rargs, blocks) = genClassMethodArgsBody classname t body args genv
-  define t fun rargs blocks
+  let (rargs, blocks) = genClassMethodArgsBody classname t body (allArgs) genv
+  define t (qualify (unIdent classname) fun) rargs blocks
+  where allArgs = thisArg : explicitargs
+        thisArg = Argument (Pointer (CustomTy classname)) (Ident "this")
 
+qualify :: String -> String -> String
+qualify a b = a ++ "." ++ b
 
 -- | args = [this, arg1, arg2...]
 genClassMethodArgsBody classname rett body args env = runCS $ (`runReaderT` env) $ do
   argptrs@(thisval:_) <- replicateM numArgs (IR.LVar <$> label)
+  hassuper <- readExtra (hasSuperClass classname)
   zipWithM_ declareArg args argptrs
-  bindFields thisval (IR.Declared $ classTypeValue classname)
+  bindFields hassuper thisval (IR.Declared $ structTypeValue classname)
   genStmts body
   when (rett == IR.VoidType) retVoid
   let argtypes = map (\(Argument ty _) -> mapType ty) args
   return $ zip argtypes argptrs
   where
     numArgs = length args
-    thisArg = (Pointer (CustomTy classname), IR.LVar "this")
 
+hasSuperClass :: MonadReader DefsTable m => Ident -> m Bool
+hasSuperClass className = isJust . _parent <$> classInfo className
 
-genFunArgsBody :: IR.Type -> [Stmt] -> [Arg] -> GlobalEnv TypesLayouts
+lookupMethodRetType :: MonadReader DefsTable f => Ident -> Ident -> f Type
+lookupMethodRetType cl md = (fst . fromMaybe (error "method ret type") . Map.lookup md) . _methods <$> classInfo cl
+
+classInfo :: MonadReader DefsTable m => Ident -> m ClassInfo
+classInfo className = fromMaybe (error $ "class not found " ++ show className)
+  . Map.lookup className <$> asks _classtable
+
+genFunArgsBody :: IR.Type -> [Stmt] -> [Arg] -> GlobalEnv DefsTable
   -> ([(IR.Type, IR.Value)], [IR.BasicBlock])
 genFunArgsBody rett body args env = runCS $ (`runReaderT` env) $ do
   argptrs <- replicateM numArgs (IR.LVar <$> label)
@@ -188,7 +181,7 @@ declareArg (Argument (mapType -> ty) (Ident var)) argval = do
   ptr <- declareVar ty var
   storeToVar var argval
 
-genStmts :: forall m. (MonadReader (GlobalEnv TypesLayouts) m, MonadState CS m) => [Stmt] -> m ()
+genStmts :: forall m. (MonadReader (GlobalEnv DefsTable) m, MonadState CS m) => [Stmt] -> m ()
 genStmts [] = return ()
 genStmts (s:ss) = case s of
   SExp e            -> genVoidExp e >> genStmts ss
@@ -214,7 +207,8 @@ genStmts (s:ss) = case s of
       r <- add (one ty) val
       storeToVar var r
     declareInitItem :: Type -> Item -> m ()
-    declareInitItem (mapType -> t) i =
+    declareInitItem jt i = do
+      t <- mapType <$> readExtra (toPointerIfObject jt)
       case i of
         NoInit (Ident var) -> do
           void $ declareVar t var
@@ -325,21 +319,20 @@ mapType ty = case ty of
   String             -> stringType
   Array (go -> r)    -> arrayOfType r
   Pointer (go -> t)  -> IR.Pointer t
-  CustomTy ct -> IR.Declared (classTypeValue ct)
+  CustomTy ct        -> IR.Declared (structTypeValue ct)
   where go = mapType
 
+stuctTypeName :: Ident -> Ident
+stuctTypeName (Ident i) = Ident (i)
+-- stuctTypeName (Ident i) = Ident ("struct." ++ i)
 
--- | TODO: for now the implementation assumes strucTypeName = classTypeName
-classTypeName :: Ident -> Ident
-classTypeName (Ident i) = Ident ("struct." ++ i)
+structTypeValue :: Ident -> IR.Value
+structTypeValue = IR.LVar . unIdent . stuctTypeName
 
-classTypeValue :: Ident -> IR.Value
-classTypeValue = IR.LVar . unIdent . classTypeName
+structIRType :: Ident -> IR.Type
+structIRType = IR.Declared . structTypeValue
 
-classIRType :: Ident -> IR.Type
-classIRType = IR.Declared . classTypeValue
-
-genVoidExp :: forall m. (MonadReader (GlobalEnv TypesLayouts) m, MonadState CS m)
+genVoidExp :: forall m. (MonadReader (GlobalEnv DefsTable) m, MonadState CS m)
   => Expr -> m ()
 genVoidExp e = case e of
   EApp (Ident fun) args -> do
@@ -347,16 +340,28 @@ genVoidExp e = case e of
     if retty == voidType
       then gvoidapp fun args
       else void (genExp e)
+  EMethodCall e fun args -> genMethodCall (const callVoid) e fun args
   _ -> void (genExp e)
   where
     gvoidapp fun args = do
       rargs <- mapM genExp args
       callVoid fun rargs
 
-genExp' :: (MonadReader (GlobalEnv TypesLayouts) m, MonadState CS m) => Expr -> m IR.Value
+genMethodCall :: (MonadReader (GlobalEnv DefsTable) m, MonadState CS m) =>
+     (IR.Type -> String -> [(IR.Type, IR.Value)] -> m b)
+     -> Expr -> Ident -> [Expr] -> m b
+genMethodCall callfun eobj fun eargs = do
+      (IR.Pointer ty, val) <- genExp eobj
+      explicitargs <- mapM genExp eargs
+      let classname = classNameFromIRType ty
+          allargs = (IR.Pointer ty, val) : explicitargs
+      retty <- mapType <$> readExtra (lookupMethodRetType classname fun)
+      callfun retty (qualify (unIdent classname) (unIdent fun)) allargs
+
+genExp' :: (MonadReader (GlobalEnv DefsTable) m, MonadState CS m) => Expr -> m IR.Value
 genExp' e = snd <$> genExp e
 
-genExp :: forall m. (MonadReader (GlobalEnv TypesLayouts) m, MonadState CS m) =>
+genExp :: forall m. (MonadReader (GlobalEnv DefsTable) m, MonadState CS m) =>
   Expr -> m (IR.Type, IR.Value)
 genExp e = case e of
   ELitInt int           -> return (int64Type, IR.IntLit (fromInteger int))
@@ -379,6 +384,7 @@ genExp e = case e of
   EDeref e (Ident f)    -> gderef e f
   ENew ptrty            -> gnew ptrty
   ENullPtr ty           -> gnullptr ty
+  EMethodCall e m as    -> genMethodCall call e m as
   ESelf                 -> error "Invalid use of self"
   where
     gfield a f = case f of
@@ -481,6 +487,12 @@ genExp e = case e of
       ixs <- mapM genExp eixs
       ra <- genExp a
       loadArrayElem ra ixs
+
+classNameFromIRType :: IR.Type -> Ident
+classNameFromIRType ty = case ty of
+  IR.Declared (IR.LVar s) -> Ident s
+  _ -> error "wrong type"
+
 
 one :: IR.Type -> IR.Value
 one ty = numlit ty 1
