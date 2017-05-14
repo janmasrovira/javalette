@@ -68,5 +68,13 @@ run: $(jlc)
 	./$(JVL).x
 
 .PHONY: llvm
-llvm: $(CC)
-	clang -S -emit-llvm $(CC).cc -o /dev/stdout
+llvm:
+	clang -S -emit-llvm $(CC).cc -o $(CC).ll
+	cat $(CC).ll
+
+.PHONY: ass
+ass:
+	llvm-as-3.8 $(LL).ll -o $(LL).bc
+	llc-3.8 $(LL).bc -filetype=obj -o $(LL).o
+	g++ $(LL).o -o $(LL).x
+# ./$(LL).x

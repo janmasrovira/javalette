@@ -130,7 +130,7 @@ EString.   Expr7 ::= String ;
 
 EField.    Expr7 ::= Expr7 "." Ident ;
 
-EMethod.   Expr7 ::= Expr7 "." Ident "(" [Expr] ")" ;
+EMethodCall.   Expr7 ::= Expr7 "." Ident "(" [Expr] ")" ;
 
 EArrIx.    Expr7 ::= Expr7 [ArrayIx] ;
 

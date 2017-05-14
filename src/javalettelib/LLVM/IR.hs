@@ -23,7 +23,7 @@ data Value =
   deriving (Show, Eq, Ord)
 
 type Label = String
-type Argument = (Type, String)
+type Argument = (Type, Value)
 
 data BasicBlock =
   BasicBlock Label [Assigned Instruction] Terminator
@@ -132,13 +132,13 @@ ppLabelRef l = '%':l
 endnull :: String -> String
 endnull = (++"\\00")
 
-ppArgument :: (Type, String) -> String
-ppArgument (ty, arg) = unwords [ppType ty, ppValue (LVar arg)]
+ppArgument :: Argument -> String
+ppArgument (ty, arg) = unwords [ppType ty, ppValue arg]
 
-ppArguments :: [(Type, String)] -> String
+ppArguments :: [Argument] -> String
 ppArguments args = commaSep (map ppArgument args)
 
-ppArgumentsParens :: [(Type, String)] -> String
+ppArgumentsParens :: [Argument] -> String
 ppArgumentsParens = parens . ppArguments
 
 ppValue :: Value -> String
@@ -152,14 +152,14 @@ ppValue v = case v of
 
 ppType :: Type -> String
 ppType t = case t of
-  VoidType       -> "void"
-  IntegerType n  -> "i" ++ show n
-  DoubleType     -> "double"
-  Pointer t'     -> ppType t' ++ "*"
-  Array k e      -> "[" ++ show k ++ " x " ++ ppType e ++ "]"
-  Struct ts      -> "{" ++  commaSep (map ppType ts) ++ "}"
+  VoidType      -> "void"
+  IntegerType n -> "i" ++ show n
+  DoubleType    -> "double"
+  Pointer t'    -> ppType t' ++ "*"
+  Array k e     -> "[" ++ show k ++ " x " ++ ppType e ++ "]"
+  Struct ts     -> "{" ++  commaSep (map ppType ts) ++ "}"
   -- StructNamed ts -> ppType (Struct (map snd ts))
-  Declared val   -> ppValue val
+  Declared val  -> ppValue val
 
 ppAssigned :: (a -> String) -> Assigned a -> String
 ppAssigned pp a = case a of

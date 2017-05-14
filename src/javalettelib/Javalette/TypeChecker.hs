@@ -41,7 +41,7 @@ data Error =
 
 type VarTable = [Map Ident Type]
 type VarLookup = Ident -> Maybe Type
-type TypeSignature = ([Type], Type)
+type TypeSignature = (Type, [Type])
 type FunTable = Map Ident TypeSignature
 type StructTable = Map Ident (Map Ident Type)
 type TypedefTable = Map Ident Type
@@ -73,11 +73,11 @@ data ExprCtx = ExprCtx {
 
 predefinedFunTable :: FunTable
 predefinedFunTable = Map.fromList [
-  (Ident "printInt", ([Int], Void))
-  , (Ident "printDouble", ([Double], Void))
-  , (Ident "readInt", ([], Int))
-  , (Ident "readDouble", ([], Double))
-  , (Ident "printString", ([String], Void))
+  (Ident "printInt", (Void, [Int]))
+  , (Ident "printDouble", (Void, [Double]))
+  , (Ident "readInt", (Int, []))
+  , (Ident "readDouble", (Double, []))
+  , (Ident "printString", (Void, [String]))
   ]
 
 errDupFunDef :: MonadError Error m => Ident -> m a
@@ -180,7 +180,7 @@ catDeclItem :: DeclItem -> [(Type, Ident)]
 catDeclItem (DeclItem ty idens) = map (ty, ) idens
 
 funSignature :: FnDef -> (Ident, TypeSignature)
-funSignature (FunDef ret name args _) = (name, (map argType args, ret))
+funSignature (FunDef ret name args _) = (name, (ret, map argType args))
 
 typeSignature :: FnDef -> TypeSignature
 typeSignature = snd . funSignature
@@ -261,7 +261,7 @@ checkMainExists :: (MonadReader DefsTable m, MonadError Error m) => m ()
 checkMainExists = do
   ft <- asks _funtable
   case Map.lookup mainFun ft of
-    Just ([], Int) -> return ()
+    Just (Int, []) -> return ()
     _              -> errMainNotDef
   where mainFun = Ident "main"
 
@@ -514,7 +514,7 @@ inferExpr e' = case e' of
     lookupVarType vl var
   EApp f e2 -> do
     ft <- asks (_funtable . _defstable . _methodctx)
-    (fargs, ret) <- lookupFunction ft f
+    (ret, fargs) <- lookupFunction ft f
     t2 <- mapM inferExpr e2
     if t2 == fargs
       then return ret
@@ -548,7 +548,7 @@ inferExpr e' = case e' of
     case te of
       Pointer (CustomTy structName) -> lookupFieldType structs structName field
       _ -> errWrongType e' "The type of the expression should be a pointer to a struct"
-  EMethod callee fun eargs -> case callee of
+  EMethodCall callee fun eargs -> case callee of
     ESelf -> error "to be implemented"
     _ -> do
       obj <- inferExpr callee
@@ -636,3 +636,6 @@ unArrayIx (ArrIx e) = e
 unArrayType :: Type -> Maybe Type
 unArrayType (Array t) = Just t
 unArrayType _         = Nothing
+
+unIdent :: Ident -> String
+unIdent (Ident s) = s

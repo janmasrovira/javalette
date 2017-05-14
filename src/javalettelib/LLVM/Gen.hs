@@ -10,6 +10,7 @@ module LLVM.Gen (
   , runCS
   , CS
   , GlobalEnv
+  , IRClassInfo(..)
   , mkGEnv
   , execLS
   , askExtra
@@ -41,11 +42,11 @@ module LLVM.Gen (
   , lookupVar
   , withScope
   , declareVar
-  , bindArg
   , storeToVar
   , loadVar
   , storeToVarField
   , loadField
+  , bindFields
   -- * Arrays
   , allocateArray
   , allocateStruct
@@ -120,19 +121,27 @@ data CS = CS {
   , _varTable          :: [Map String (Type, Value)]
   }
 
+data IRClassInfo = IRClassInfo {
+  _parent :: Maybe Value
+  , _fields :: [(Type, String)]
+  , _methods :: Map String (Type, [Type])
+  }
+
 data GlobalEnv a = GEnv {
   _funTable           :: Map String (Type, [Type])
   , _strTable         :: Map String (Type, Value)
-  , _structTable      :: Map Value [(String, Type)]
+  , _structTable      :: Map Value [(Type, String)] -- Value is the LVar with the type definition
+  , _classTable :: Map Value IRClassInfo
   , _extra            :: a
   }
 
 mkGEnv :: Map String (Type, [Type])
   -> Map String (Type, Value)
-  -> Map Value [(String, Type)]
+  -> Map Value [(Type, String)]
+  -> Map Value IRClassInfo
   -> a
   -> GlobalEnv a
-mkGEnv _funTable _strTable _structTable _extra =
+mkGEnv _funTable _strTable _structTable _classTable _extra =
   GEnv {..}
 
 askExtra :: MonadReader (GlobalEnv a) m => m a
@@ -142,21 +151,14 @@ asksExtra :: MonadReader (GlobalEnv a) m => (a -> b) -> m b
 asksExtra f = asks (f . _extra)
 
 -- | Lookup struct layout.
-lookupStruct :: MonadReader (GlobalEnv a) m => Value -> m [(String, Type)]
+lookupStruct :: MonadReader (GlobalEnv a) m => Value -> m [(Type, String)]
 lookupStruct struct = ($struct) <$> getLookupStruct
 
-getLookupStruct :: MonadReader (GlobalEnv a) m => m (Value -> [(String, Type)])
+getLookupStruct :: MonadReader (GlobalEnv a) m => m (Value -> [(Type, String)])
 getLookupStruct = do
   l <- asks _structTable
-  return (\str -> fromMaybe (error ("struct " ++ show str ++ " not defined"))
-           (Map.lookup str l))
-
-getLookupStruct' :: MonadReader (GlobalEnv a) m => m (Value -> [Type])
-getLookupStruct' = (map snd .) <$> getLookupStruct
-
--- | Lookup struct layout and ignore field names.
-lookupStruct' :: MonadReader (GlobalEnv a) m => Value -> m [Type]
-lookupStruct' = fmap (map snd) . lookupStruct
+  return (\val -> fromMaybe (error ("struct " ++ show val ++ " not defined"))
+           (Map.lookup val l))
 
 lookupFun :: MonadReader (GlobalEnv a) m => String -> m (Type, [Type])
 lookupFun fun = do
@@ -176,9 +178,9 @@ internalGlobalConstant :: MonadWriter [TopDef] m => Value -> Type -> Value -> m 
 internalGlobalConstant var ty const = tell1 (DefineGlobal $ var := InternalConstant ty const)
 
 -- usage: typedef "struct.Node" [i32, %struct.Node*]
-typedef :: MonadWriter [TopDef] m => String -> [Type] -> m ()
+typedef :: MonadWriter [TopDef] m => Value -> [Type] -> m ()
 typedef typename fields =
-  tell1 (DefineGlobal $ (LVar typename) := TypeConstant (Struct fields))
+  tell1 (DefineGlobal $ typename := TypeConstant (Struct fields))
 
 execLS :: Writer [TopDef] a -> Module
 execLS = Module . execWriter
@@ -203,8 +205,23 @@ defineStrings strs = do
     arrTy len = Array len charType
     vars = [ GVar $ "glob_str_" ++  show i | i <- [0..]]
 
-defineStructs :: MonadWriter [TopDef] m => [(String, [Type])] -> m a
-defineStructs structs = undefined
+bindFields :: (MonadReader (GlobalEnv a) m, MonadState CS m)
+  => Value -> Type -> m ()
+bindFields thisptr classtype@(Declared classtypeval) = do
+  ixfields <- zip [1..]
+    -- . _fields
+    . fromMaybe (error $ "type not found" ++ show classtype)
+    . Map.lookup classtypeval
+    <$> asks _structTable
+  mapM_ (bindField classtype thisptr) ixfields
+bindFields _ _ = error "wrong type"
+
+bindField :: MonadState CS m => Type -> Value -> (Int, (Type, String)) -> m ()
+bindField (Declared classtypeval) ptr (ix, (fieldty, name)) = do
+  fieldptr <- getelementptr (Declared classtypeval) ptr 0 ix
+  bringVar fieldty name fieldptr
+bindField _ _ _ = error "wrong type"
+
 
 getStringPtr :: (MonadState CS m, MonadReader (GlobalEnv a) m) => String -> m (Type, Value)
 getStringPtr str = do
@@ -309,8 +326,11 @@ insertVarToTable ty var ptr = do
   let t' = Map.insert var (ty, ptr) t
   modify $ \cs -> cs {_varTable = t':ts}
 
-bindArg :: MonadState CS m => Type -> String -> Value -> m ()
-bindArg = insertVarToTable
+-- | Brings a var into scope (the pointer must be already allocated).
+--
+-- If tyvar is T then ptr must have type Pointer T
+bringVar :: MonadState CS m => Type -> String -> Value -> m ()
+bringVar tyvar var ptr = insertVarToTable tyvar var ptr
 
 alloca1 :: MonadState CS m => Type -> m (Type, Value)
 alloca1 t = (Pointer t, ) <$> assign (Alloca1 t)
@@ -355,22 +375,21 @@ lookupFieldIx struct field = do
   t <- lookupStruct struct
   return $ lookupFieldIx0 t field
 
-lookupFieldIx0 :: [(String, Type)] -> String -> (Int, Type)
+lookupFieldIx0 :: [(Type, String)] -> String -> (Int, Type)
 lookupFieldIx0 fields field =
-  let r = listToMaybe [ (ix, ty) | (ix, (field', ty)) <- zip [0..] fields, field' == field ]
+  let r = listToMaybe [ (ix, ty) | (ix, (ty, field')) <- zip [0..] fields, field' == field ]
   in fromMaybe (error "field not found") r
 
 
 getFieldPtr :: (MonadState CS m, MonadReader (GlobalEnv a) m)
   => (Type, Value) -> String -> m (Type, Value)
 getFieldPtr (tystructptr, structptr) field = case tystructptr of
-  (Pointer tystruct@(Declared tyref)) -> do
+  Pointer tystruct@(Declared tyref) -> do
     fields <- lookupStruct tyref
     let (ix, tyfi) = lookupFieldIx0 fields field
     (Pointer tyfi, ) <$> getelementptr tystruct structptr 0 ix
     where
   _   -> error $ "loadfield unexpected type: " ++ show tystructptr
-
 
 loadField :: (MonadState CS m, MonadReader (GlobalEnv a) m)
   => (Type, Value) -> String -> m (Type, Value)
@@ -429,7 +448,7 @@ allocateArray tyarr (dim:ds) = do
   totalBytes <- add (IntLit (sizeof int64Type)) numArrBytes
   -- totalBytes = 8 + dim * sizeof element. The 8 bytes are for the length.
 
-  bytesptr <- callMalloc (int64Type, totalBytes)
+  bytesptr <- callCalloc (int64Type, totalBytes)
   newArr <- bitcast bytesptr tyarr
   lenptr <- snd <$> getArrayLenPtr newArr
   store dim lenptr
@@ -458,15 +477,13 @@ allocateArray tyarr (dim:ds) = do
   where telem = arrayElementType tyarr
 
 -- | Allocates a struct to the heap.
---
--- The argument is a list of its fields.
 allocateStruct :: (MonadReader (GlobalEnv a) m, MonadState CS m) => Value -> m (Type, Value)
 allocateStruct tyref = do
   fields <- lookupStruct tyref
   let
     totalBytes = IntLit $ sum (map sizeof fieldtys)
-    fieldtys = map snd fields
-  bytesptr <- callMalloc (int64Type, totalBytes)
+    fieldtys = map fst fields
+  bytesptr <- callCalloc (int64Type, totalBytes)
   bitcast bytesptr (Pointer (Declared tyref))
 
 -- | Allocates the given number of bytes and sets them to 0.
@@ -646,8 +663,8 @@ unreachable :: MonadState CS m => m ()
 unreachable = emitVoid Unreachable
 
 getelementptr :: MonadState CS m => Type -> Value -> Int -> Int -> m Value
-getelementptr ty ptr ix1 ix2 = assign (
-  Getelementptr ty ptr
+getelementptr structty structptr ix1 ix2 = assign (
+  Getelementptr structty structptr
     int32Type (IntLit ix1) int32Type (IntLit ix2))
 
 getelementptrix :: MonadState CS m =>

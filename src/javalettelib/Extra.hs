@@ -3,6 +3,7 @@ module Extra where
 import           Control.Monad.Except
 import           Control.Monad.State
 import           Control.Monad.Writer
+import           Data.Either.Extra
 import           Data.List
 import           Data.List.Extra
 import           Data.Map             (Map)
@@ -58,3 +59,13 @@ iteratek k f x0 = iterate f x0 !! k
 iteratekM :: Monad m => Int -> (a -> m a) -> a -> m a
 iteratekM 0 _ x0 = return x0
 iteratekM n f x0 = f x0 >>= iteratekM (n - 1) f
+
+unsafe :: Except e a -> a
+unsafe = fromRight' . runExcept
+
+unsafeT :: Functor m => ExceptT e m a -> m a
+unsafeT = fmap fromRight' . runExceptT
+
+consMaybe :: Maybe a -> [a] -> [a]
+consMaybe (Just a) = (a:)
+consMaybe _ = id
