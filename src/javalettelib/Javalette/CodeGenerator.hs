@@ -352,9 +352,10 @@ genMethodCall callfun eobj fun eargs = do
             unsafe $ lookupClassMethod classtable callingclass fun
           genallargs
             | methodsclass == callingclass = return $ (IR.Pointer ty, ptr) : explicitargs
-            | otherwise = do
-                thisarg <- bitcast (IR.Pointer ty, ptr) (IR.Pointer (structIRType methodsclass))
-                return (thisarg : explicitargs)
+            | otherwise = error "missing cast annotation"
+            -- | otherwise = do
+                -- thisarg <- bitcast (IR.Pointer ty, ptr) (IR.Pointer (structIRType methodsclass))
+                -- return (thisarg : explicitargs)
       allargs <- genallargs
       callfun retty (qualify (unIdent methodsclass) (unIdent fun)) allargs
 
@@ -387,8 +388,11 @@ genExp e = case e of
   EMethodCall e m as    -> genMethodCall call e m as
   ESelf                 -> error "Invalid use of self"
   ETyExpr ty a          -> genExp a
-  ETyCast t0 e t1       -> undefined
+  ETyCast t0 e t1       -> gcast t0 e t1
   where
+    gcast t0 a t1 = do
+      ga <- genExp a
+      bitcast ga (mapType t1)
     gfield a f = case f of
       "length" -> genExp a >>= loadArrayLen
       _        -> error "unrecognized field"
@@ -396,7 +400,6 @@ genExp e = case e of
     gnew (mapType -> ty) =
       case ty of
         IR.Declared tyref -> allocateStruct tyref
-        -- IR.StructNamed fields -> allocateStruct fields
         _                 -> error $ "enew wrong type: " ++ show ty
     gderef e f = do
       struct <- genExp e

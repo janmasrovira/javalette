@@ -455,7 +455,6 @@ castMaybe tytarget ce@(TypedExpr (ty0, e0)) =
 cast :: TypedExpr -> Type -> TypedExpr
 cast te@(TypedExpr (t0, _)) t1 = TypedExpr (t1, ETyExpr t1 (ETyCast t0 (typedExpr te) t1))
 
-
 -- | Checks that an expression is type-correct and it has the given type.
 checkExpr :: (MonadReader ExprCtx m, MonadError Error m) => Type -> Expr -> m Expr
 checkExpr t e = typedExpr <$> checkExpr_ t e
