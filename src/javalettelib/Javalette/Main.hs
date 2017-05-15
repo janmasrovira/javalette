@@ -24,6 +24,7 @@ data CLIOpts = Opts {
   , _debug :: Bool
   }
 
+
 optsInfo :: Parser CLIOpts
 optsInfo = Opts
   <$> argument str (metavar "FILE")
@@ -57,8 +58,8 @@ main = do
     linkedbc = outf ".ln.bc"
   res <- parse <$> readFile _srcPath
   prog <- except jvlError return res
-  void $ except jvlErrorShow return (checkProgram prog)
-  let llcode = ppModule (codeGen prog)
+  (defstable, checkedProgram) <- except jvlErrorShow return (checkProgram prog)
+  let llcode = ppModule (codeGen defstable checkedProgram)
   writeFile llpath llcode
   when _debug (putStrLn llcode)
   hPutStr stderr $ unlines ["OK"]

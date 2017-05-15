@@ -203,13 +203,13 @@ defineStrings strs = do
 bindFields :: (MonadReader (GlobalEnv a) m, MonadState CS m)
   => Bool -> Value -> Type -> m ()
 bindFields hassuper thisptr classtype@(Declared classtypeval) = do
-  ixfields <- zip [i0..]
-    -- . _fields
+  ixfields <-
+    (if hassuper then tail else id)
+    . zip [0..]
     . fromMaybe (error $ "type not found" ++ show classtype)
     . Map.lookup classtypeval
     <$> asks _structTable
   mapM_ (bindField classtype thisptr) ixfields
-  where i0 = if hassuper then 1 else 0
 bindFields _ _ _ = error "wrong type"
 
 bindField :: MonadState CS m => Type -> Value -> (Int, (Type, String)) -> m ()
@@ -376,7 +376,6 @@ lookupFieldIx0 fields field =
   let r = listToMaybe [ (ix, ty) | (ix, (ty, field')) <- zip [0..] fields, field' == field ]
   in fromMaybe (error "field not found") r
 
-
 getFieldPtr :: (MonadState CS m, MonadReader (GlobalEnv a) m)
   => (Type, Value) -> String -> m (Type, Value)
 getFieldPtr (tystructptr, structptr) field = case tystructptr of
@@ -436,12 +435,14 @@ getArrayElemPtr arr is = case is of
 -- | (arrayOfType telem, %val) -> [(int64, %dim)] -> ((arrayOfType telem), %ptr)
 --
 -- Allocates an array to the heap.
-allocateArray :: MonadState CS m => Type -> [(Type, Value)] -> m (Type, Value)
+allocateArray :: (MonadReader (GlobalEnv a) m, MonadState CS m)
+  => Type -> [(Type, Value)] -> m (Type, Value)
 allocateArray _ [] = error "impossible"
 allocateArray tyarr (dim:ds) = do
-
-  numArrBytes <- mul (IntLit (sizeof telem)) (snd dim)
-  totalBytes <- add (IntLit (sizeof int64Type)) numArrBytes
+  num1 <- sizeof telem
+  numArrBytes <- mul (IntLit num1) (snd dim)
+  num2 <- sizeof int64Type
+  totalBytes <- add (IntLit num2) numArrBytes
   -- totalBytes = 8 + dim * sizeof element. The 8 bytes are for the length.
 
   bytesptr <- callCalloc (int64Type, totalBytes)
@@ -476,9 +477,8 @@ allocateArray tyarr (dim:ds) = do
 allocateStruct :: (MonadReader (GlobalEnv a) m, MonadState CS m) => Value -> m (Type, Value)
 allocateStruct tyref = do
   fields <- lookupStruct tyref
-  let
-    totalBytes = IntLit $ sum (map sizeof fieldtys)
-    fieldtys = map fst fields
+  let fieldtys = map fst fields
+  totalBytes <- IntLit . sum <$> mapM sizeof fieldtys
   bytesptr <- callCalloc (int64Type, totalBytes)
   bitcast bytesptr (Pointer (Declared tyref))
 
@@ -545,15 +545,22 @@ bytePointerType = Pointer charType
 -- Does not work for arrays because we always store 0 sized arrays although they
 -- have more elements. e.g. [0 x int64]. Use pointers to arrays to avoid this
 -- problem.
-sizeof :: Type -> Int
+sizeof :: MonadReader (GlobalEnv a) m => Type -> m Int
 sizeof t
-  | t == int64Type = 8
-  | t == doubleType = 8
-  | t == boolType = 1
-  | isPointer t = 8
-  | Struct ms <- t = sum (map sizeof ms)
-  | Array _ _ <- t =  error "unknown size"
-  | otherwise = error "incomplete sizeof"
+  | Declared tyref <- t = do
+      tys <- map fst . fromMaybe (error $ "type not found " ++ show tyref) . Map.lookup tyref
+        <$> asks _structTable
+      sizeof (Struct tys)
+  | Struct ms <- t = sum <$> mapM sizeof ms
+  | otherwise = return pt
+  where
+    pt
+      | t == int64Type = 8
+      | t == doubleType = 8
+      | t == boolType = 1
+      | isPointer t = 8
+      | Array _ _ <- t =  error "unknown size of array"
+      | otherwise = error $ "incomplete sizeof: " ++ show t
 
 isPointer :: Type -> Bool
 isPointer t

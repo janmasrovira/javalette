@@ -63,9 +63,9 @@ Incr.      Stmt ::= Ident "++"  ";" ;
 
 Decr.      Stmt ::= Ident "--"  ";" ;
 
-Return.       Stmt ::= "return" Expr ";" ;
+Return.    Stmt ::= "return" Expr ";" ;
 
-VReturn.      Stmt ::= "return" ";" ;
+VReturn.   Stmt ::= "return" ";" ;
 
 Cond.      Stmt ::= "if" "(" Expr ")" Stmt  ;
 
@@ -75,7 +75,7 @@ While.     Stmt ::= "while" "(" Expr ")" Stmt ;
 
 SExp.      Stmt ::= Expr  ";" ;
 
-SIter. Stmt ::= "for" "(" Type Ident ":" Expr ")" Stmt ;
+SIter.     Stmt ::= "for" "(" Type Ident ":" Expr ")" Stmt ;
 
 -- LHS -----------------------------------------------------
 
@@ -85,7 +85,7 @@ LhsArray.  Lhs1 ::= Ident [ArrayIx] ;
 
 LhsPtr.    Lhs1 ::= Ident "->" Ident ;
 
-_.         Lhs ::= Lhs1 "=" ;
+_.         Lhs  ::= Lhs1 "=" ;
 
 -- Types ---------------------------------------------------
 
@@ -108,49 +108,55 @@ CustomTy. Type ::= Ident ;
 -- Expressions ---------------------------------------------
 
 
-EVar.      Expr7 ::= Ident ;
+EVar.        Expr7     ::= Ident ;
 
-ELitInt.   Expr7 ::= Integer ;
+ELitInt.     Expr7     ::= Integer ;
 
-ELitDouble. Expr7 ::= Double;
+ELitDouble.  Expr7    ::= Double;
 
-ELitTrue.  Expr7 ::= "true" ;
+ELitTrue.    Expr7     ::= "true" ;
 
-ELitFalse. Expr7 ::= "false" ;
+ELitFalse.   Expr7     ::= "false" ;
 
-ENew.      Expr7 ::= "new" Type ;
+ENew.        Expr7     ::= "new" Type ;
 
-ENullPtr.  Expr7 ::= "(" Type ")null" ;
+ENullPtr.    Expr7     ::= "(" Type ")null" ;
 
-ESelf.     Expr7 ::= "self" ;
+ESelf.       Expr7     ::= "self" ;
 
-EApp.      Expr7 ::= Ident "(" [Expr] ")" ;
+EApp.        Expr7     ::= Ident "(" [Expr] ")" ;
 
-EString.   Expr7 ::= String ;
+EString.     Expr7     ::= String ;
 
-EField.    Expr7 ::= Expr7 "." Ident ;
+EField.      Expr7     ::= Expr7 "." Ident ;
 
-EMethodCall.   Expr7 ::= Expr7 "." Ident "(" [Expr] ")" ;
+EMethodCall. Expr7 ::= Expr7 "." Ident "(" [Expr] ")" ;
 
-EArrIx.    Expr7 ::= Expr7 [ArrayIx] ;
+EArrIx.      Expr7     ::= Expr7 [ArrayIx] ;
 
-EArrInit.  Expr7 ::= "new" Type [ArrayIx] ;
+EArrInit.    Expr7     ::= "new" Type [ArrayIx] ;
 
-EDeref.    Expr6 ::= Expr6 "->" Ident ;
+EDeref.      Expr6     ::= Expr6 "->" Ident ;
 
-Neg.       Expr5 ::= "-" Expr7 ;
+Neg.         Expr5     ::= "-" Expr7 ;
 
-Not.       Expr5 ::= "!" Expr7 ;
+Not.         Expr5     ::= "!" Expr7 ;
 
-EMul.      Expr4 ::= Expr4 MulOp Expr5 ;
+EMul.        Expr4     ::= Expr4 MulOp Expr5 ;
 
-EAdd.      Expr3 ::= Expr3 AddOp Expr4 ;
+EAdd.        Expr3     ::= Expr3 AddOp Expr4 ;
 
-ERel.      Expr2 ::= Expr2 RelOp Expr3 ;
+ERel.        Expr2     ::= Expr2 RelOp Expr3 ;
 
-EAnd.      Expr1 ::= Expr2 "&&" Expr1 ;
+EAnd.        Expr1     ::= Expr2 "&&" Expr1 ;
 
-EOr.       Expr ::= Expr1 "||" Expr ;
+EOr.         Expr      ::= Expr1 "||" Expr ;
+
+internal
+ETyExpr.     Expr ::= Type Expr ;
+
+internal
+ETyCast.     Expr ::= Type Expr Type ;
 
 coercions  Expr 7 ;
 

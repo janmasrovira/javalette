@@ -60,11 +60,8 @@ iteratekM :: Monad m => Int -> (a -> m a) -> a -> m a
 iteratekM 0 _ x0 = return x0
 iteratekM n f x0 = f x0 >>= iteratekM (n - 1) f
 
-unsafe :: Except e a -> a
-unsafe = fromRight' . runExcept
-
-unsafeT :: Functor m => ExceptT e m a -> m a
-unsafeT = fmap fromRight' . runExceptT
+unsafe :: Show e => Except e a -> a
+unsafe = either (error . show) id . runExcept
 
 consMaybe :: Maybe a -> [a] -> [a]
 consMaybe (Just a) = (a:)

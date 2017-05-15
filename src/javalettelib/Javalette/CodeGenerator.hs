@@ -5,7 +5,10 @@
 {-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE TupleSections       #-}
 {-# LANGUAGE ViewPatterns        #-}
-module Javalette.CodeGenerator (codeGen) where
+module Javalette.CodeGenerator (
+  codeGen
+  , collectStrings
+  ) where
 
 import           Control.Monad.Except
 import           Control.Monad.Reader
@@ -24,8 +27,9 @@ import           LLVM.Gen                       as IR
 import qualified LLVM.IR                        as IR
 
 
-codeGen :: Program -> IR.Module
-codeGen p0 = execLS $ do
+-- | The program must be already preprocessed and annotated.
+codeGen :: DefsTable -> CheckedProgram -> IR.Module
+codeGen defsTable@DefsTable{..} (Checked p@(Prog topdefs)) = execLS $ do
   strTable <- defineStrings globalStrings
   (`runReaderT` glenv strTable) $ do
     declareExternals
@@ -33,9 +37,6 @@ codeGen p0 = execLS $ do
     genClassMethods
     mapM_ genTopFunDef topdefs
   where
-    p@(Prog topdefs) = case runExcept (preprocess p0) of
-      Left e  -> error $ "preprocess " ++ show e
-      Right r -> r
     declareStructTypes = sequence_ [ typedef val tys
                                     | (val, map fst -> tys) <- Map.assocs structTable ]
     structTable :: Map IR.Value [(IR.Type, String)]
@@ -44,8 +45,8 @@ codeGen p0 = execLS $ do
       | StructDef sname decls <- topdefs
       ] ++
       [ (structTypeValue cl, fields)
-      | (cl, clinfo) <- Map.assocs classTable
-      , let fields = consMaybe ((, "neverused") . structIRType <$> _parent clinfo)
+      | (cl, clinfo) <- Map.assocs _classtable
+      , let fields = consMaybe ((, "super") . structIRType <$> _parent clinfo)
               [ (mapType ty, unIdent i) | (ty, i) <- _fields clinfo ] ]
       where
         catDecls :: [DeclItem] -> [(IR.Type, String)]
@@ -56,7 +57,6 @@ codeGen p0 = execLS $ do
     glenv :: Map String (IR.Type, IR.Value) -> GlobalEnv DefsTable
     glenv strTable = mkGEnv funTable strTable structTable defsTable
       where
-        defsTable = unsafe $ buildDefsTable p
         funTable = Map.union importedFuns (Map.fromList (mapMaybe funSig topdefs))
         funSig topdef =
           case topdef of
@@ -66,15 +66,9 @@ codeGen p0 = execLS $ do
         getArgType (Argument ty _) = mapType ty
     declareExternals = sequence_ [
       declare retty fun args | (fun, (retty, args)) <- externalSigs]
-    -- declareClasses = mapM_ declareClass (Map.assocs classTable)
-    --   where
-    --     declareClass (cl, ClassInfo{..}) = typedef (structTypeValue cl) fieldsty
-    --       where fieldsty = consMaybe superClassTy [ mapType ty | (ty, _) <- _fields]
-    --             superClassTy = structIRType <$> _parent
-    classTable = unsafe $ buildClassTable p
     genClassMethods = sequence_
       [ genClassMethod cl md
-      | ClassDef (className -> cl) items <- topdefs
+      | ClassDef (getClassName -> cl) items <- topdefs
       , ClassMethod md <- items]
     globalStrings = collectStrings p
     importedFuns = Map.fromList [(fun, (retty, map fst args))
@@ -90,9 +84,9 @@ codeGen p0 = execLS $ do
       ]
       where args = map (second IR.LVar)
 
-className :: ClassName -> Ident
-className (Parent a _) = a
-className (NoParent a) = a
+getClassName :: ClassName -> Ident
+getClassName (Parent a _) = a
+getClassName (NoParent a) = a
 
 -- | Collects all string literals in a program. String literals can only appear
 -- in printString(str).
@@ -116,21 +110,23 @@ collectStrings (Prog topdefs) = nubOrd $ concatMap godef topdefs
       SIter _ _ _ s    -> gostm s
       _                -> []
     goexp e = case e of
-      EApp _ [EString s] -> [s]
-      _                  -> []
+      EString str   -> [str]
+      EApp _ [arg]  -> goexp arg
+      ETyExpr _ a   -> goexp a
+      ETyCast _ a _ -> goexp a
+      _             -> []
 
 genTopFunDef :: (MonadReader (GlobalEnv DefsTable) m, MonadWriter [IR.TopDef] m)
   => TopDef -> m ()
-genTopFunDef topdef = case topdef of
-  TopFunDef (FunDef (mapType -> t) (Ident fun) args (Block body)) -> do
-    genv <- ask
-    let (rargs, blocks) = genFunArgsBody t body args genv
-    define t fun rargs blocks
-    where
-  _ -> return ()
+genTopFunDef topdef =
+  case topdef of
+    TopFunDef (FunDef (mapType -> t) (Ident fun) args (Block body)) -> do
+      genv <- ask
+      let (rargs, blocks) = genFunArgsBody t body args genv
+      define t fun rargs blocks
+    _ -> return ()
 
-genClassMethod :: (MonadReader (GlobalEnv DefsTable) m, MonadWriter [IR.TopDef] m)
-  => Ident -> FnDef -> m ()
+genClassMethod :: (MonadReader (GlobalEnv DefsTable) m, MonadWriter [IR.TopDef] m) => Ident -> FnDef -> m ()
 genClassMethod classname (FunDef (mapType -> t) (Ident fun) explicitargs (Block body)) = do
   genv <- ask
   let (rargs, blocks) = genClassMethodArgsBody classname t body (allArgs) genv
@@ -156,9 +152,6 @@ genClassMethodArgsBody classname rett body args env = runCS $ (`runReaderT` env)
 
 hasSuperClass :: MonadReader DefsTable m => Ident -> m Bool
 hasSuperClass className = isJust . _parent <$> classInfo className
-
-lookupMethodRetType :: MonadReader DefsTable f => Ident -> Ident -> f Type
-lookupMethodRetType cl md = (fst . fromMaybe (error "method ret type") . Map.lookup md) . _methods <$> classInfo cl
 
 classInfo :: MonadReader DefsTable m => Ident -> m ClassInfo
 classInfo className = fromMaybe (error $ "class not found " ++ show className)
@@ -207,8 +200,7 @@ genStmts (s:ss) = case s of
       r <- add (one ty) val
       storeToVar var r
     declareInitItem :: Type -> Item -> m ()
-    declareInitItem jt i = do
-      t <- mapType <$> readExtra (toPointerIfObject jt)
+    declareInitItem (mapType -> t) i = do
       case i of
         NoInit (Ident var) -> do
           void $ declareVar t var
@@ -312,14 +304,14 @@ genStmts (s:ss) = case s of
 
 mapType :: Type -> IR.Type
 mapType ty = case ty of
-  Int                -> int64Type
-  Double             -> doubleType
-  Void               -> voidType
-  Bool               -> boolType
-  String             -> stringType
-  Array (go -> r)    -> arrayOfType r
-  Pointer (go -> t)  -> IR.Pointer t
-  CustomTy ct        -> IR.Declared (structTypeValue ct)
+  Int               -> int64Type
+  Double            -> doubleType
+  Void              -> voidType
+  Bool              -> boolType
+  String            -> stringType
+  Array (go -> r)   -> arrayOfType r
+  Pointer (go -> t) -> IR.Pointer t
+  CustomTy ct       -> IR.Declared (structTypeValue ct)
   where go = mapType
 
 stuctTypeName :: Ident -> Ident
@@ -335,6 +327,7 @@ structIRType = IR.Declared . structTypeValue
 genVoidExp :: forall m. (MonadReader (GlobalEnv DefsTable) m, MonadState CS m)
   => Expr -> m ()
 genVoidExp e = case e of
+  ETyExpr Void a -> genVoidExp a
   EApp (Ident fun) args -> do
     retty <- lookupRetType fun
     if retty == voidType
@@ -351,12 +344,19 @@ genMethodCall :: (MonadReader (GlobalEnv DefsTable) m, MonadState CS m) =>
      (IR.Type -> String -> [(IR.Type, IR.Value)] -> m b)
      -> Expr -> Ident -> [Expr] -> m b
 genMethodCall callfun eobj fun eargs = do
-      (IR.Pointer ty, val) <- genExp eobj
+      (IR.Pointer ty, ptr) <- genExp eobj
       explicitargs <- mapM genExp eargs
-      let classname = classNameFromIRType ty
-          allargs = (IR.Pointer ty, val) : explicitargs
-      retty <- mapType <$> readExtra (lookupMethodRetType classname fun)
-      callfun retty (qualify (unIdent classname) (unIdent fun)) allargs
+      classtable <- asksExtra _classtable
+      let callingclass = classNameFromIRType ty
+          (methodsclass, mapType . fst -> retty) =
+            unsafe $ lookupClassMethod classtable callingclass fun
+          genallargs
+            | methodsclass == callingclass = return $ (IR.Pointer ty, ptr) : explicitargs
+            | otherwise = do
+                thisarg <- bitcast (IR.Pointer ty, ptr) (IR.Pointer (structIRType methodsclass))
+                return (thisarg : explicitargs)
+      allargs <- genallargs
+      callfun retty (qualify (unIdent methodsclass) (unIdent fun)) allargs
 
 genExp' :: (MonadReader (GlobalEnv DefsTable) m, MonadState CS m) => Expr -> m IR.Value
 genExp' e = snd <$> genExp e
@@ -386,6 +386,8 @@ genExp e = case e of
   ENullPtr ty           -> gnullptr ty
   EMethodCall e m as    -> genMethodCall call e m as
   ESelf                 -> error "Invalid use of self"
+  ETyExpr ty a          -> genExp a
+  ETyCast t0 e t1       -> undefined
   where
     gfield a f = case f of
       "length" -> genExp a >>= loadArrayLen
@@ -491,7 +493,7 @@ genExp e = case e of
 classNameFromIRType :: IR.Type -> Ident
 classNameFromIRType ty = case ty of
   IR.Declared (IR.LVar s) -> Ident s
-  _ -> error "wrong type"
+  _                       -> error "wrong type"
 
 
 one :: IR.Type -> IR.Value
