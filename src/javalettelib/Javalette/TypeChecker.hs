@@ -607,20 +607,22 @@ inferExpr_ e' = case e' of
         fiety <- lookupStructFieldType structs structName field
         return (TypedExpr (fiety, EDeref (typedExpr ce) field))
       _ -> errWrongType e' "The type of the expression should be a pointer to a struct"
-  EMethodCall callee fun eargs -> case callee of
-    ESelf -> error "self.method() to be implemented"
-    _ -> do
-      ccallee@(TypedExpr (ptrty, _)) <- inferExpr_ callee
-      case ptrty of
-        Pointer (CustomTy className) -> do
-          args <- mapM inferExpr eargs
-          classTable <- asks (_classtable . _defstable . _methodctx)
-          (methodsclass, (retty, _)) <- lookupClassMethod classTable className fun
-          let supertype = Pointer (CustomTy methodsclass)
-          castedcallee <- castMaybe supertype ccallee
-          return (TypedExpr (retty, EMethodCall (typedExpr castedcallee) fun args))
-        _ -> errGeneric $ "expected a reference to an object: " ++ show e'
-  ESelf -> errGeneric "invalid use of self"
+  EMethodCall callee fun eargs -> do
+    ccallee@(TypedExpr (ptrty, _)) <- inferExpr_ callee
+    case ptrty of
+      Pointer (CustomTy className) -> do
+        classTable <- asks (_classtable . _defstable . _methodctx)
+        (methodsclass, (retty, tyargs)) <- lookupClassMethod classTable className fun
+        unless (length eargs == length tyargs) (errGeneric "wrong number of arguments")
+        args <- zipWithM checkExpr tyargs eargs
+        let supertype = Pointer (CustomTy methodsclass)
+        castedcallee <- castMaybe supertype ccallee
+        return (TypedExpr (retty, EMethodCall (typedExpr castedcallee) fun args))
+      _ -> errGeneric $ "expected a reference to an object: " ++ show e'
+  ESelf -> do
+    className <- asks (_class . _methodctx)
+      >>= maybe (errGeneric "use of self outside of a class") return
+    return (type_ (Pointer (CustomTy className)))
   ETyExpr{} -> error "internal node"
   ETyCast{} -> error "internal node"
   where

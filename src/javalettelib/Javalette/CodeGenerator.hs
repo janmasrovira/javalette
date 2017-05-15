@@ -132,7 +132,13 @@ genClassMethod classname (FunDef (mapType -> t) (Ident fun) explicitargs (Block 
   let (rargs, blocks) = genClassMethodArgsBody classname t body (allArgs) genv
   define t (qualify (unIdent classname) fun) rargs blocks
   where allArgs = thisArg : explicitargs
-        thisArg = Argument (Pointer (CustomTy classname)) (Ident "this")
+        thisArg = selfArgument classname
+
+selfIdent :: Ident
+selfIdent = Ident "self"
+
+selfArgument :: Ident -> Arg
+selfArgument classname = Argument (Pointer (CustomTy classname)) selfIdent
 
 qualify :: String -> String -> String
 qualify a b = a ++ "." ++ b
@@ -353,9 +359,6 @@ genMethodCall callfun eobj fun eargs = do
           genallargs
             | methodsclass == callingclass = return $ (IR.Pointer ty, ptr) : explicitargs
             | otherwise = error "missing cast annotation"
-            -- | otherwise = do
-                -- thisarg <- bitcast (IR.Pointer ty, ptr) (IR.Pointer (structIRType methodsclass))
-                -- return (thisarg : explicitargs)
       allargs <- genallargs
       callfun retty (qualify (unIdent methodsclass) (unIdent fun)) allargs
 
@@ -387,6 +390,7 @@ genExp e = case e of
   ENullPtr ty           -> gnullptr ty
   EMethodCall e m as    -> genMethodCall call e m as
   ESelf                 -> error "Invalid use of self"
+  ETyExpr ty ESelf      -> loadVar (unIdent selfIdent)
   ETyExpr ty a          -> genExp a
   ETyCast t0 e t1       -> gcast t0 e t1
   where
