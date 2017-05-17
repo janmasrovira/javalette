@@ -62,7 +62,7 @@ pack:
 
 # Debug
 .PHONY: run
-run: $(jlc)
+run: $(jlc) $(libDir)/runtime.bc
 	$(jlc) -d -x $(JVL).jl
 	rm -f $(JVL).bc $(JVL).ln.bc $(JVL).o $(JVL).ln.o
 	./$(JVL).x

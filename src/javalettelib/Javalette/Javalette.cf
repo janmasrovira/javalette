@@ -101,18 +101,24 @@ String.   Type ::= "string" ;
 
 Array.    Type ::= Type "[]" ;
 
+internal
 Pointer.  Type ::= Type "?" ;
+
+List.     Type ::= "jlist" "<" Type ">" ;
 
 CustomTy. Type ::= Ident ;
 
 -- Expressions ---------------------------------------------
 
+EListLit.    Expr7     ::= "<" Type ">" "[" [Expr] "]" ;
+
+EEnum.       Expr7     ::= "[" Expr ".." Expr "]" ;
 
 EVar.        Expr7     ::= Ident ;
 
 ELitInt.     Expr7     ::= Integer ;
 
-ELitDouble.  Expr7    ::= Double;
+ELitDouble.  Expr7     ::= Double;
 
 ELitTrue.    Expr7     ::= "true" ;
 

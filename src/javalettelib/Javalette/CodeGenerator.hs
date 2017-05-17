@@ -7,7 +7,6 @@
 {-# LANGUAGE ViewPatterns        #-}
 module Javalette.CodeGenerator (
   codeGen
-  , collectStrings
   ) where
 
 import           Control.Monad.Except
@@ -15,12 +14,14 @@ import           Control.Monad.Reader
 import           Control.Monad.State
 import           Control.Monad.Writer
 import           Data.Bifunctor
+import           Data.Generics.Uniplate.Data
 import           Data.List.Extra
 import           Data.Map                       (Map)
 import qualified Data.Map                       as Map
 import           Data.Maybe
 
 import           Extra
+import           Javalette.Common
 import           Javalette.Grammar.AbsJavalette
 import           Javalette.TypeChecker
 import           LLVM.Gen                       as IR
@@ -45,7 +46,7 @@ codeGen defsTable@DefsTable{..} (Checked p@(Prog topdefs)) = execLS $ do
       | StructDef sname decls <- topdefs
       ] ++
       [ (structTypeValue cl, fields)
-      | (cl, clinfo) <- Map.assocs _classtable
+      | (cl, clinfo) <- Map.assocs _classTable
       , let fields = consMaybe ((, "super") . structIRType <$> _parent clinfo)
               [ (mapType ty, unIdent i) | (ty, i) <- _fields clinfo ] ]
       where
@@ -75,8 +76,11 @@ codeGen defsTable@DefsTable{..} (Checked p@(Prog topdefs)) = execLS $ do
                                 | (fun, (retty, args)) <- externalSigs]
     externalSigs = [
       ("printInt", (voidType, args [(int64Type, "n")]))
+      , ("printInt_", (voidType, args [(int64Type, "n")]))
       , ("printDouble", (voidType, args [(doubleType, "d")]))
+      , ("printDouble_", (voidType, args [(doubleType, "d")]))
       , ("printString", (voidType, args [(stringType, "ptr")]))
+      , ("printString_", (voidType, args [(stringType, "ptr")]))
       , ("readInt", (int64Type, []))
       , ("readDouble", (doubleType, []))
       , ("mycalloc", (bytePointerType, args [(int64Type, "k"), (int64Type, "size")]))
@@ -91,30 +95,7 @@ getClassName (NoParent a) = a
 -- | Collects all string literals in a program. String literals can only appear
 -- in printString(str).
 collectStrings :: Program -> [String]
-collectStrings (Prog topdefs) = nubOrd $ concatMap godef topdefs
-  where
-    gofundef (FunDef _ _ _ (Block s)) = concatMap gostm s
-    godef topdef = case topdef of
-      TopFunDef fndef   -> gofundef fndef
-      ClassDef _ citems -> concatMap gocitem citems
-      _                 -> []
-    gocitem it = case it of
-      ClassMethod m -> gofundef m
-      _             -> []
-    gostm stm = case stm of
-      BStmt (Block ss) -> concatMap gostm ss
-      Cond _ s         -> gostm s
-      CondElse _ a b   -> concatMap gostm [a, b]
-      While _ s        -> gostm s
-      SExp e           -> goexp e
-      SIter _ _ _ s    -> gostm s
-      _                -> []
-    goexp e = case e of
-      EString str   -> [str]
-      EApp _ [arg]  -> goexp arg
-      ETyExpr _ a   -> goexp a
-      ETyCast _ a _ -> goexp a
-      _             -> []
+collectStrings p = nubOrd [ s | EString s <- universeBi p]
 
 genTopFunDef :: (MonadReader (GlobalEnv DefsTable) m, MonadWriter [IR.TopDef] m)
   => TopDef -> m ()
@@ -129,16 +110,14 @@ genTopFunDef topdef =
 genClassMethod :: (MonadReader (GlobalEnv DefsTable) m, MonadWriter [IR.TopDef] m) => Ident -> FnDef -> m ()
 genClassMethod classname (FunDef (mapType -> t) (Ident fun) explicitargs (Block body)) = do
   genv <- ask
-  let (rargs, blocks) = genClassMethodArgsBody classname t body (allArgs) genv
+  let (rargs, blocks) = genClassMethodArgsBody classname t body allArgs genv
   define t (qualify (unIdent classname) fun) rargs blocks
   where allArgs = thisArg : explicitargs
-        thisArg = selfArgument classname
+        thisArg = selfArgument
+        selfArgument = Argument (Pointer (CustomTy classname)) selfIdent
 
 selfIdent :: Ident
 selfIdent = Ident "self"
-
-selfArgument :: Ident -> Arg
-selfArgument classname = Argument (Pointer (CustomTy classname)) selfIdent
 
 qualify :: String -> String -> String
 qualify a b = a ++ "." ++ b
@@ -161,7 +140,7 @@ hasSuperClass className = isJust . _parent <$> classInfo className
 
 classInfo :: MonadReader DefsTable m => Ident -> m ClassInfo
 classInfo className = fromMaybe (error $ "class not found " ++ show className)
-  . Map.lookup className <$> asks _classtable
+  . Map.lookup className <$> asks _classTable
 
 genFunArgsBody :: IR.Type -> [Stmt] -> [Arg] -> GlobalEnv DefsTable
   -> ([(IR.Type, IR.Value)], [IR.BasicBlock])
@@ -177,7 +156,7 @@ genFunArgsBody rett body args env = runCS $ (`runReaderT` env) $ do
 
 declareArg :: MonadState CS m => Arg -> IR.Value -> m ()
 declareArg (Argument (mapType -> ty) (Ident var)) argval = do
-  ptr <- declareVar ty var
+  void $ declareVar ty var
   storeToVar var argval
 
 genStmts :: forall m. (MonadReader (GlobalEnv DefsTable) m, MonadState CS m) => [Stmt] -> m ()
@@ -318,6 +297,7 @@ mapType ty = case ty of
   Array (go -> r)   -> arrayOfType r
   Pointer (go -> t) -> IR.Pointer t
   CustomTy ct       -> IR.Declared (structTypeValue ct)
+  List{}            -> error "sugar type"
   where go = mapType
 
 stuctTypeName :: Ident -> Ident
@@ -352,7 +332,7 @@ genMethodCall :: (MonadReader (GlobalEnv DefsTable) m, MonadState CS m) =>
 genMethodCall callfun eobj fun eargs = do
       (IR.Pointer ty, ptr) <- genExp eobj
       explicitargs <- mapM genExp eargs
-      classtable <- asksExtra _classtable
+      classtable <- asksExtra _classTable
       let callingclass = classNameFromIRType ty
           (methodsclass, mapType . fst -> retty) =
             unsafe $ lookupClassMethod classtable callingclass fun
@@ -389,10 +369,12 @@ genExp e = case e of
   ENew ptrty            -> gnew ptrty
   ENullPtr ty           -> gnullptr ty
   EMethodCall e m as    -> genMethodCall call e m as
-  ESelf                 -> error "Invalid use of self"
   ETyExpr ty ESelf      -> loadVar (unIdent selfIdent)
   ETyExpr ty a          -> genExp a
   ETyCast t0 e t1       -> gcast t0 e t1
+  ESelf                 -> error "Invalid use of self"
+  EListLit{}            -> error "sugar expr"
+  EEnum{}               -> error "sugar expr"
   where
     gcast t0 a t1 = do
       ga <- genExp a

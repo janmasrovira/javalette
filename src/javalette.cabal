@@ -17,7 +17,9 @@ cabal-version:       >=1.22
 library
   hs-source-dirs:      javalettelib
   exposed-modules:     Extra
+                       Javalette.Builtin.List
                        Javalette.CodeGenerator
+                       Javalette.Common
                        Javalette.Grammar.AbsJavalette
                        Javalette.Main
                        Javalette.TypeChecker

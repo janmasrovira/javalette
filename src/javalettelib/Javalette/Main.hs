@@ -14,6 +14,8 @@ import System.FilePath
 import System.IO
 import System.Process
 
+-- import Javalette.Builtin.List
+
 import Javalette.CodeGenerator
 import LLVM.IR
 
@@ -21,7 +23,7 @@ data CLIOpts = Opts {
   _srcPath    :: FilePath
   , _outName  :: Maybe String
   , _buildExe :: Bool
-  , _debug :: Bool
+  , _debug    :: Bool
   }
 
 
@@ -49,7 +51,6 @@ main :: IO ()
 main = do
   Opts{..} <- execParser parOpts
   let
-    name :: String
     name = fromMaybe (takeFileName _srcPath) _outName
     outf ext = replaceFileName _srcPath name -<.> ext
     llpath = outf ".ll"
@@ -58,6 +59,7 @@ main = do
     linkedbc = outf ".ln.bc"
   res <- parse <$> readFile _srcPath
   prog <- except jvlError return res
+  -- print prog
   (defstable, checkedProgram) <- except jvlErrorShow return (checkProgram prog)
   let llcode = ppModule (codeGen defstable checkedProgram)
   writeFile llpath llcode

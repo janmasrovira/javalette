@@ -3,6 +3,18 @@
 
 typedef unsigned char byte;
 
+void printInt_(int x) {
+  printf("%d", x);
+}
+
+void printDouble_(double d) {
+  printf("%.1lf", d);
+}
+
+void printString_(char* str) {
+  printf("%s", str);
+}
+
 void printInt(int x) {
   printf("%d\n", x);
 }
