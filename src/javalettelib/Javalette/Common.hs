@@ -3,7 +3,6 @@ module Javalette.Common where
 
 import Javalette.Grammar.AbsJavalette
 import Data.Maybe
-import Data.Generics.Uniplate.Data
 
 type TypeSignature = (Type, [Type])
 
@@ -31,3 +30,10 @@ funSignature (FunDef ret name args _) = (name, (ret, map argType args))
 
 typeSignature :: FnDef -> TypeSignature
 typeSignature = snd . funSignature
+
+isPointerType :: Type -> Bool
+isPointerType = isJust . unPointerType
+
+unPointerType :: Type -> Maybe Type
+unPointerType (Pointer t) = Just t
+unPointerType _ = Nothing

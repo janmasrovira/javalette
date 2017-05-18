@@ -46,3 +46,7 @@ byte* mycalloc(int k, int bytesPerElem) {
 byte* mymalloc(int bytes) {
   return malloc(bytes);
 }
+
+void myfree(byte* ptr) {
+  free(ptr);
+}

@@ -81,6 +81,7 @@ module LLVM.Gen (
   -- * Pointers
   , isnull
   , nullptr
+  , freePtr
   -- * Others
   , select
   , phi
@@ -493,6 +494,11 @@ callMalloc :: MonadState CS m => (Type, Value) -> m (Type, Value)
 callMalloc bytes = call bytePointerType allocfun [bytes]
   where
     allocfun = "mymalloc"
+
+freePtr :: MonadState CS m => (Type, Value) -> m ()
+freePtr ptr = do
+  ptrbytes <- bitcast ptr bytePointerType
+  callVoid "myfree" [ptrbytes]
 
 -- | The argument must have type (arrayOfType sometype)
 getArrayLenPtr :: MonadState CS m => (Type, Value) -> m (Type, Value)

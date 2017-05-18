@@ -85,6 +85,7 @@ codeGen defsTable@DefsTable{..} (Checked p@(Prog topdefs)) = execLS $ do
       , ("readDouble", (doubleType, []))
       , ("mycalloc", (bytePointerType, args [(int64Type, "k"), (int64Type, "size")]))
       , ("mymalloc", (bytePointerType, args[(int64Type, "bytes")]))
+      , ("myfree", (voidType, args [(bytePointerType, "ptr")]))
       ]
       where args = map (second IR.LVar)
 
@@ -301,7 +302,7 @@ mapType ty = case ty of
   where go = mapType
 
 stuctTypeName :: Ident -> Ident
-stuctTypeName (Ident i) = Ident (i)
+stuctTypeName (Ident i) = Ident i
 -- stuctTypeName (Ident i) = Ident ("struct." ++ i)
 
 structTypeValue :: Ident -> IR.Value
@@ -313,7 +314,8 @@ structIRType = IR.Declared . structTypeValue
 genVoidExp :: forall m. (MonadReader (GlobalEnv DefsTable) m, MonadState CS m)
   => Expr -> m ()
 genVoidExp e = case e of
-  ETyExpr Void a -> genVoidExp a
+  ETyExpr Void a        -> genVoidExp a
+  EFree e               -> genExp e >>= freePtr
   EApp (Ident fun) args -> do
     retty <- lookupRetType fun
     if retty == voidType
@@ -372,6 +374,7 @@ genExp e = case e of
   ETyExpr ty ESelf      -> loadVar (unIdent selfIdent)
   ETyExpr ty a          -> genExp a
   ETyCast t0 e t1       -> gcast t0 e t1
+  EFree{}               -> error "EFree is void"
   ESelf                 -> error "Invalid use of self"
   EListLit{}            -> error "sugar expr"
   EEnum{}               -> error "sugar expr"

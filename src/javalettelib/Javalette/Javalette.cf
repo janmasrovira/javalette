@@ -102,7 +102,7 @@ String.   Type ::= "string" ;
 Array.    Type ::= Type "[]" ;
 
 internal
-Pointer.  Type ::= Type "?" ;
+Pointer.  Type ::= Type ;
 
 List.     Type ::= "jlist" "<" Type ">" ;
 
@@ -131,6 +131,8 @@ ENullPtr.    Expr7     ::= "(" Type ")null" ;
 ESelf.       Expr7     ::= "self" ;
 
 EApp.        Expr7     ::= Ident "(" [Expr] ")" ;
+
+EFree.       Expr7     ::= "free" "(" Expr ")" ;
 
 EString.     Expr7     ::= String ;
 

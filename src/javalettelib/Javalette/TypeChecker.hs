@@ -541,6 +541,10 @@ inferExpr_ e' = case e' of
   EVar var -> do
     vl <- asks _varlookup
     type_ <$> lookupVarType vl var
+  EFree eptr -> do
+    ce@(TypedExpr (t, e)) <- inferExpr_ eptr
+    unless (isPointerType t) (errNoPointer (Just eptr) t)
+    return (TypedExpr (Void, EFree (typedExpr ce)))
   EApp f args -> do
     ft <- asks (_funTable . _defsTable . _methodCtx)
     (ret, tyargs) <- lookupFunction ft f
