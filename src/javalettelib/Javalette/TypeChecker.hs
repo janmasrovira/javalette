@@ -623,7 +623,7 @@ inferExpr_ e' = case e' of
     bodyctx <- asks _methodBodyCtx
     css <- withNewLevel (runReaderT (checkStmts ss) bodyctx )
     return (TypedExpr (ty, EBlock ty var (Block css)))
-  EListLit{} -> error "sugar node"
+  EListLit{} -> error $ "sugar node" ++ show e'
   EEnum{} -> error "sugar node"
   EListCompr{} -> error "sugar node"
   ETyExpr{} -> error "internal node"

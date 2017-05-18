@@ -13,8 +13,8 @@ builtinListsTransform :: Program -> Program
 builtinListsTransform p0 = transdProg
   where
     tyelems = Set.toList (collectListElemTypes p0)
-    p1@(Prog ds1) = desugarLists p0
-    p2@(Prog ds2) = Prog (concatMap jlistTypeInstance tyelems ++ ds1)
+    (Prog ds1) = desugarLists p0
+    p2 = Prog (concatMap jlistTypeInstance tyelems ++ ds1)
     transdProg = substListTypes p2
 
 jlistTypeInstance :: Type -> [TopDef]
@@ -26,15 +26,42 @@ jlistTypeInstance tyelem =
 
 -- | Apply before substituting types.
 desugarLists :: Program -> Program
-desugarLists = rewriteBi subs
+desugarLists = transformBi subs
   where
-    subs :: Expr -> Maybe Expr
-    subs (EListLit tyelem elems) = Just $ foldr staticCons (ENew (List tyelem)) elems
+    subs :: Expr -> Expr
+    subs (EListLit tyelem elems) = foldr staticCons (ENew (List tyelem)) elems
       where
         staticCons :: Expr -> Expr -> Expr
         staticCons ele acc = EApp (staticConsIdent tyelem) [acc, ele]
-    subs (EEnum ini end) = Just $ EApp staticEnumIdent [ini, end]
-    subs _ = Nothing
+    subs (EEnum ini end) = EApp staticEnumIdent [ini, end]
+    subs (EListCompr tyelem expr lss) =
+      EBlock listType listVarIdent (
+      Block (Ass (LhsIdent listVarIdent) (ENew (List tyelem))
+             : desugarLStmts lss))
+        where
+          listType = List tyelem
+          desugarLStmts :: [ListComprStmt] -> [Stmt]
+          desugarLStmts (s:ss) = case s of
+            LGenerator tyvar var lst -> [
+              Decl listType [Init itVarIdent (EMethodCall lst iteratorIdent [])]
+              , While (Not (EMethodCall (EVar itVarIdent) emptyIdent []))
+                (BStmt $ Block $ [
+                    Decl tyvar [Init var (EMethodCall (EVar itVarIdent) popIdent [])]
+                    ] ++ desugarLStmts ss)
+              ]
+            LDecl ty var val -> [
+              BStmt $ Block (
+                  Decl ty [Init var val]
+                  : desugarLStmts ss
+                  )]
+            LGuard cond -> [
+              Cond cond (BStmt (Block (desugarLStmts ss)))
+              ]
+          desugarLStmts [] =
+            [SExp (EMethodCall (EVar (listVarIdent)) appendIdent [expr])]
+          listVarIdent = Ident "internal.listcomp"
+          itVarIdent = Ident "internal.it"
+    subs e = e
 
 collectListElemTypes :: Program -> Set Type
 collectListElemTypes p =
@@ -54,6 +81,18 @@ listType = CustomTy . listIdent
 
 listIdent :: Type -> Ident
 listIdent tyelem = typeToIdent (List tyelem)
+
+emptyIdent :: Ident
+emptyIdent = Ident "empty"
+
+iteratorIdent :: Ident
+iteratorIdent = Ident "iterator"
+
+popIdent :: Ident
+popIdent = Ident "pop"
+
+appendIdent :: Ident
+appendIdent = Ident "append"
 
 nodeType :: Type -> Type
 nodeType = CustomTy . templateNodeIdent
@@ -124,7 +163,7 @@ templateStaticEnumDef = let tyelem = Int in
                     [ SExp
                         (EMethodCall
                            (EVar (Ident "l"))
-                           (Ident "append")
+                           appendIdent
                            [EVar (Ident "a")])
                     , Incr (Ident "a")
                     ]))
@@ -222,7 +261,7 @@ templateListClassDef tyelem =
                      (listType tyelem)
                      [ Init
                          (Ident "it")
-                         (EMethodCall ESelf (Ident "iterator") [])
+                         (EMethodCall ESelf iteratorIdent [])
                      ]
                  , Decl
                      (Array tyelem)
@@ -242,7 +281,7 @@ templateListClassDef tyelem =
                         (Block
                            [ Ass
                                (LhsArray (Ident "a") [ArrIx (EVar (Ident "i"))])
-                               (EMethodCall (EVar (Ident "it")) (Ident "pop") [])
+                               (EMethodCall (EVar (Ident "it")) popIdent [])
                            , Incr (Ident "i")
                            ]))
                  , Return (EVar (Ident "a"))
@@ -342,7 +381,7 @@ templateListClassDef tyelem =
        , ClassMethod
            (FunDef
               Void
-              (Ident "append")
+              appendIdent
               [Argument tyelem (Ident "d")]
               (Block
                  [ SExp
@@ -368,13 +407,13 @@ templateListClassDef tyelem =
        , ClassMethod
            (FunDef
               tyelem
-              (Ident "pop")
+              popIdent
               []
               (Block [Return (EMethodCall ESelf (Ident "remove") [ELitInt 0])]))
        , ClassMethod
            (FunDef
               (CustomTy (listIdent tyelem))
-              (Ident "iterator")
+              iteratorIdent
               []
               (Block
                  [ Decl
@@ -450,7 +489,7 @@ templateListClassDef tyelem =
        , ClassMethod
            (FunDef
               Bool
-              (Ident "empty")
+              emptyIdent
               []
               (Block
                  [ Return
