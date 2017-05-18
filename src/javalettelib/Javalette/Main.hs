@@ -59,7 +59,7 @@ main = do
     linkedbc = outf ".ln.bc"
   res <- parse <$> readFile _srcPath
   prog <- except jvlError return res
-  -- print prog
+  when _debug (print prog)
   (defstable, checkedProgram) <- except jvlErrorShow return (checkProgram prog)
   let llcode = ppModule (codeGen defstable checkedProgram)
   writeFile llpath llcode

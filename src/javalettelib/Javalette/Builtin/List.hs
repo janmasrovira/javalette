@@ -184,20 +184,22 @@ templateListClassDef tyelem =
        , ClassMethod
            (FunDef
               Void
-              (Ident "vpop")
-              []
-              (Block
-                 [ Ass
-                     (LhsIdent (Ident "first"))
-                     (EDeref (EVar (Ident "first")) (Ident "next"))
-                 ]))
-       , ClassMethod
-           (FunDef
-              Void
               (Ident "concat")
               [Argument (listType tyelem) (Ident "l")]
               (Block
-                 [ Decl
+                 [ Cond
+                     (EMethodCall ESelf (Ident "empty") [])
+                     (BStmt
+                        (Block
+                           [ Ass
+                               (LhsIdent (Ident "first"))
+                               (EMethodCall
+                                  (EVar (Ident "l"))
+                                  identGetPtr
+                                  [])
+                           , VReturn
+                           ]))
+                 , Decl
                      (nodePtrType tyelem)
                      [ Init
                          (Ident "last")
@@ -212,7 +214,17 @@ templateListClassDef tyelem =
                      ]
                  , Ass
                      (LhsPtr (Ident "last") (Ident "next"))
-                     (EMethodCall (EVar (Ident "l")) identPtrAt [ELitInt 0])
+                     (EMethodCall (EVar (Ident "l")) identGetPtr [])
+                 ]))
+       , ClassMethod
+           (FunDef
+              Void
+              (Ident "vpop")
+              []
+              (Block
+                 [ Ass
+                     (LhsIdent (Ident "first"))
+                     (EDeref (EVar (Ident "first")) (Ident "next"))
                  ]))
        , ClassMethod
            (FunDef
@@ -259,10 +271,7 @@ templateListClassDef tyelem =
               (Block
                  [ Decl
                      (listType tyelem)
-                     [ Init
-                         (Ident "it")
-                         (EMethodCall ESelf iteratorIdent [])
-                     ]
+                     [Init (Ident "it") (EMethodCall ESelf iteratorIdent [])]
                  , Decl
                      (Array tyelem)
                      [ Init
