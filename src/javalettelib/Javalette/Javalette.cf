@@ -110,6 +110,10 @@ CustomTy. Type ::= Ident ;
 
 -- Expressions ---------------------------------------------
 
+EBlock.      Expr7     ::= "with" Type Ident Blk ;
+
+EListCompr.  Expr7     ::= "[" Type ":" Expr "|" [ListComprStmt] "]" ;
+
 EListLit.    Expr7     ::= "<" Type ">" "[" [Expr] "]" ;
 
 EEnum.       Expr7     ::= "[" Expr ".." Expr "]" ;
@@ -169,6 +173,17 @@ ETyCast.     Expr ::= Type Expr Type ;
 coercions  Expr 7 ;
 
 separator  Expr "," ;
+
+-- list comprehensions -------------------------------------
+
+LGenerator. ListComprStmt ::= Type Ident "<-" Expr ;
+
+LGuard.     ListComprStmt ::= "if" Expr ;
+
+LDecl.      ListComprStmt ::= Type Ident "=" Expr ;
+
+
+separator nonempty ListComprStmt "," ;
 
 -- operators -----------------------------------------------
 

@@ -73,8 +73,13 @@ data MethodCtx = MethodCtx {
   , _defsTable :: DefsTable
   }
 
+data MethodBodyCtx = MethodBodyCtx {
+  _methodCtx :: MethodCtx
+  , _retType :: Type
+  }
+
 data ExprCtx = ExprCtx {
-  _methodCtx   :: MethodCtx
+  _methodBodyCtx :: MethodBodyCtx
   , _varlookup :: VarLookup
   }
 
@@ -217,11 +222,18 @@ buildTypedefsTable (Prog ds) = foldM addTypedef mempty ds
             _             -> errGeneric "duplicated alias definition"
         _ -> return tbl
 
-addVar_ :: (MonadReader MethodCtx m, MonadState VarTable m, MonadError Error m)
+addVar_mtd :: (MonadReader MethodBodyCtx m, MonadState VarTable m, MonadError Error m)
   => Type -> Ident -> m ()
-addVar_ t0 var = do
-  ft <- asks _defsTable
+addVar_mtd t0 var = do
+  ft <- asks (_defsTable . _methodCtx)
   runReaderT (addVar t0 var) ft
+
+
+addVar_expr :: (MonadState VarTable m, MonadReader ExprCtx m, MonadError Error m)
+  => Type -> Ident -> m ()
+addVar_expr t0 var = do
+  c <- asks (_defsTable . _methodCtx . _methodBodyCtx)
+  runReaderT (addVar t0 var) c
 
 -- | Add a variable to the table.
 addVar :: (MonadReader DefsTable m, MonadState VarTable m, MonadError Error m)
@@ -299,21 +311,23 @@ checkFunDef = checkFunDef' []
 checkFunDef' :: forall m. (MonadReader MethodCtx m, MonadError Error m)
   => [(Type, Ident)] -> FnDef -> m FnDef
 checkFunDef' inivars (FunDef ret fun args (Block s)) = do
-  cs <- flip evalStateT [mempty] $ do
-      mapM_ (uncurry addVar_) inivars
+  methodctx <- ask
+  let bodyctx = MethodBodyCtx methodctx ret
+  cs <- flip evalStateT [mempty] $ flip runReaderT bodyctx $ do
+      mapM_ (uncurry addVar_mtd) inivars
       withNewLevel $ do
         mapM_ addArg args
-        checkStmts ret s
+        checkStmts s
   unless (ret == Void) (checkReachRet fun s)
   return  (FunDef ret fun args (Block cs))
     where
-      addArg (Argument t var) = addVar_ t var
+      addArg (Argument t var) = addVar_mtd t var
 
 
 -- | Checks that a sequence of statements are type-correct.
-checkStmts :: (MonadState VarTable m, MonadReader MethodCtx m, MonadError Error m)
-  => Type -> [Stmt] -> m [Stmt]
-checkStmts ret = mapM (checkStmt ret)
+checkStmts :: (MonadState VarTable m, MonadReader MethodBodyCtx m, MonadError Error m)
+  => [Stmt] -> m [Stmt]
+checkStmts = mapM checkStmt
 
 checkClassDef :: forall m. (MonadReader DefsTable m, MonadError Error m) => TopDef -> m TopDef
 checkClassDef (ClassDef nm items) = do
@@ -357,9 +371,9 @@ staticEvalBool e = case e of
   _           -> Nothing
 
 -- | Checks that a statement is type-correct.
-checkStmt :: forall m. (MonadState VarTable m, MonadReader MethodCtx m, MonadError Error m)
-  => Type -> Stmt -> m Stmt
-checkStmt ret = go
+checkStmt :: forall m. (MonadState VarTable m, MonadReader MethodBodyCtx m, MonadError Error m)
+  => Stmt -> m Stmt
+checkStmt = go
   where
     go :: Stmt -> m Stmt
     go s =
@@ -370,20 +384,24 @@ checkStmt ret = go
         Decl ty itms -> Decl ty <$> mapM checkItem itms
           where checkItem itm =
                   case itm of
-                    NoInit var -> addVar_ ty var >> return itm
+                    NoInit var -> addVar_mtd ty var >> return itm
                     Init var e -> do
                       ce <- chkExpr ty e
-                      addVar_ ty var
+                      addVar_mtd ty var
                       return $ Init var ce
         Ass var e -> do
           vl <- varLookup
-          structs <- asks (_structTable . _defsTable)
+          structs <- asks (_structTable . _defsTable . _methodCtx)
           ty <- lookupLhsType structs vl var
           Ass var <$> chkExpr ty e
-        VReturn
-          | ret == Void -> return s
-          | otherwise -> errVoidRet
-        Return e -> Return <$> chkExpr ret e
+        VReturn -> do
+          ret <- asks _retType
+          if  ret == Void
+            then return s
+            else errVoidRet
+        Return e -> do
+          ret <- asks _retType
+          Return <$> chkExpr ret e
         Cond c b -> do
           cc <- checkCond c
           cb <- go1 b
@@ -408,7 +426,7 @@ checkStmt ret = go
         SIter t var arr s1 -> do
           carr <- chkExpr (Array t) arr
           withNewLevel $ do
-            addVar_ t var
+            addVar_mtd t var
             cs1 <- go s1
             return $ SIter t var arr cs1
       where
@@ -452,10 +470,10 @@ cast :: TypedExpr -> Type -> TypedExpr
 cast te@(TypedExpr (t0, _)) t1 = TypedExpr (t1, ETyExpr t1 (ETyCast t0 (typedExpr te) t1))
 
 -- | Checks that an expression is type-correct and it has the given type.
-checkExpr :: (MonadReader ExprCtx m, MonadError Error m) => Type -> Expr -> m Expr
+checkExpr :: (MonadState VarTable m, MonadReader ExprCtx m, MonadError Error m) => Type -> Expr -> m Expr
 checkExpr t e = typedExpr <$> checkExpr_ t e
 
-checkExpr_ :: (MonadReader ExprCtx m, MonadError Error m) => Type -> Expr -> m TypedExpr
+checkExpr_ :: (MonadState VarTable m, MonadReader ExprCtx m, MonadError Error m) => Type -> Expr -> m TypedExpr
 checkExpr_ tytarget = inferExpr_ >=> castMaybe tytarget
 
 -- | Lookup the type of a variable.
@@ -524,10 +542,10 @@ arrayElementType :: Type -> Int -> Maybe Type
 arrayElementType tyarr dims = iteratekM dims unArrayType tyarr
 
 -- | Infers and annotates an expression with its type.
-inferExpr :: forall m. (MonadReader ExprCtx m, MonadError Error m) => Expr -> m Expr
+inferExpr :: forall m. (MonadState VarTable m, MonadReader ExprCtx m, MonadError Error m) => Expr -> m Expr
 inferExpr e' = typedExpr <$> inferExpr_ e'
 
-inferExpr_ :: forall m. (MonadReader ExprCtx m, MonadError Error m) => Expr -> m TypedExpr
+inferExpr_ :: forall m. (MonadState VarTable m, MonadReader ExprCtx m, MonadError Error m) => Expr -> m TypedExpr
 inferExpr_ e' = case e' of
   ELitTrue     -> return (type_ Bool)
   ELitFalse    -> return (type_ Bool)
@@ -546,7 +564,7 @@ inferExpr_ e' = case e' of
     unless (isPointerType t) (errNoPointer (Just eptr) t)
     return (TypedExpr (Void, EFree (typedExpr ce)))
   EApp f args -> do
-    ft <- asks (_funTable . _defsTable . _methodCtx)
+    ft <- asks (_funTable . _defsTable . _methodCtx . _methodBodyCtx)
     (ret, tyargs) <- lookupFunction ft f
     unless (length tyargs == length args) (errGeneric "wrong number of arguments")
     cargs <- zipWithM checkExpr tyargs args
@@ -578,7 +596,7 @@ inferExpr_ e' = case e' of
     return (TypedExpr (retty, EArrIx (typedExpr ce) ixs))
   EDeref e field -> do
     ce@(TypedExpr (te, _)) <- inferExpr_ e
-    structs <- asks (_structTable . _defsTable . _methodCtx)
+    structs <- asks (_structTable . _defsTable . _methodCtx . _methodBodyCtx)
     case te of
       Pointer (CustomTy structName) -> do
         fiety <- lookupStructFieldType structs structName field
@@ -588,7 +606,7 @@ inferExpr_ e' = case e' of
     ccallee@(TypedExpr (ptrty, _)) <- inferExpr_ callee
     case ptrty of
       Pointer (CustomTy className) -> do
-        classTable <- asks (_classTable . _defsTable . _methodCtx)
+        classTable <- asks (_classTable . _defsTable . _methodCtx . _methodBodyCtx)
         (methodsclass, (retty, tyargs)) <- lookupClassMethod classTable className fun
         unless (length eargs == length tyargs) (errGeneric "wrong number of arguments")
         args <- zipWithM checkExpr tyargs eargs
@@ -597,11 +615,17 @@ inferExpr_ e' = case e' of
         return (TypedExpr (retty, EMethodCall (typedExpr castedcallee) fun args))
       _ -> errGeneric $ "expected a reference to an object: " ++ show e'
   ESelf -> do
-    className <- asks (_class . _methodCtx)
+    className <- asks (_class . _methodCtx . _methodBodyCtx)
       >>= maybe (errGeneric "use of self outside of a class") return
     return (type_ (Pointer (CustomTy className)))
+  EBlock ty var (Block ss) -> withNewLevel $ do
+    addVar_expr ty var
+    bodyctx <- asks _methodBodyCtx
+    css <- withNewLevel (runReaderT (checkStmts ss) bodyctx )
+    return (TypedExpr (ty, EBlock ty var (Block css)))
   EListLit{} -> error "sugar node"
   EEnum{} -> error "sugar node"
+  EListCompr{} -> error "sugar node"
   ETyExpr{} -> error "internal node"
   ETyCast{} -> error "internal node"
   where
@@ -664,7 +688,7 @@ a >== b
   | Pointer (CustomTy ra) <- a
   , Pointer (CustomTy rb) <- b = do
       mparentb <- (Map.lookup rb >=> _parent)
-                  <$> asks (_classTable . _defsTable . _methodCtx)
+                  <$> asks (_classTable . _defsTable . _methodCtx . _methodBodyCtx)
       case mparentb of
         Just parentb -> a >== Pointer (CustomTy parentb)
         _            -> return False

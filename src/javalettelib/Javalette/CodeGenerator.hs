@@ -160,6 +160,16 @@ declareArg (Argument (mapType -> ty) (Ident var)) argval = do
   void $ declareVar ty var
   storeToVar var argval
 
+initVarToZero :: (MonadReader (GlobalEnv DefsTable) m, MonadState CS m) =>
+    IR.Type -> String -> m ()
+initVarToZero t var
+  | t == int64Type = genStmts [ass (ELitInt 0)]
+  | t == doubleType = genStmts [ass (ELitDouble 0)]
+  | t == boolType = genStmts [ass ELitFalse]
+  | isPointer t = storeToVar var (snd (nullptr t))
+  | otherwise = return ()
+  where ass = Ass (LhsIdent (Ident var))
+
 genStmts :: forall m. (MonadReader (GlobalEnv DefsTable) m, MonadState CS m) => [Stmt] -> m ()
 genStmts [] = return ()
 genStmts (s:ss) = case s of
@@ -190,15 +200,7 @@ genStmts (s:ss) = case s of
       case i of
         NoInit (Ident var) -> do
           void $ declareVar t var
-          initVar t var
-            where
-              initVar t var
-                | t == int64Type = genStmts [ass (ELitInt 0)]
-                | t == doubleType = genStmts [ass (ELitDouble 0)]
-                | t == boolType = genStmts [ass ELitFalse]
-                | isPointer t = storeToVar var (snd (nullptr t))
-                | otherwise = return ()
-                where ass = Ass (LhsIdent (Ident var))
+          initVarToZero t var
         Init (Ident var) e -> do
           vexp <- genExp' e
           void $ declareVar t var
@@ -350,35 +352,42 @@ genExp' e = snd <$> genExp e
 genExp :: forall m. (MonadReader (GlobalEnv DefsTable) m, MonadState CS m) =>
   Expr -> m (IR.Type, IR.Value)
 genExp e = case e of
-  ELitInt int           -> return (int64Type, IR.IntLit (fromInteger int))
-  ELitDouble d          -> return (doubleType, IR.DoubleLit d)
-  EAdd a op b           -> gadd a op b
-  EApp (Ident fun) args -> gapp fun args
-  EVar (Ident var)      -> loadVar var
-  ELitTrue              -> return (boolType, IR.IntLit 1)
-  ELitFalse             -> return (boolType, IR.IntLit 0)
-  Neg a                 -> gneg a
-  Not a                 -> gnot a
-  ERel a rel b          -> grel a rel b
-  EMul a op b           -> gmul a op b
-  EAnd a b              -> glorand True a b
-  EOr a b               -> glorand False a b
-  EString str           -> getStringPtr str
-  EArrInit t ixs        -> garrini t (map unArrayIx ixs)
-  EField a (Ident f)    -> gfield a f
-  EArrIx a ixs          -> garrix a ixs
-  EDeref e (Ident f)    -> gderef e f
-  ENew ptrty            -> gnew ptrty
-  ENullPtr ty           -> gnullptr ty
-  EMethodCall e m as    -> genMethodCall call e m as
-  ETyExpr ty ESelf      -> loadVar (unIdent selfIdent)
-  ETyExpr ty a          -> genExp a
-  ETyCast t0 e t1       -> gcast t0 e t1
-  EFree{}               -> error "EFree is void"
-  ESelf                 -> error "Invalid use of self"
-  EListLit{}            -> error "sugar expr"
-  EEnum{}               -> error "sugar expr"
+  ELitInt int             -> return (int64Type, IR.IntLit (fromInteger int))
+  ELitDouble d            -> return (doubleType, IR.DoubleLit d)
+  EAdd a op b             -> gadd a op b
+  EApp (Ident fun) args   -> gapp fun args
+  EVar (Ident var)        -> loadVar var
+  ELitTrue                -> return (boolType, IR.IntLit 1)
+  ELitFalse               -> return (boolType, IR.IntLit 0)
+  Neg a                   -> gneg a
+  Not a                   -> gnot a
+  ERel a rel b            -> grel a rel b
+  EMul a op b             -> gmul a op b
+  EAnd a b                -> glorand True a b
+  EOr a b                 -> glorand False a b
+  EString str             -> getStringPtr str
+  EArrInit t ixs          -> garrini t (map unArrayIx ixs)
+  EField a (Ident f)      -> gfield a f
+  EArrIx a ixs            -> garrix a ixs
+  EDeref e (Ident f)      -> gderef e f
+  ENew ptrty              -> gnew ptrty
+  ENullPtr ty             -> gnullptr ty
+  EMethodCall e m as      -> genMethodCall call e m as
+  EBlock ty (Ident var) b -> geblock ty var b
+  ETyExpr ty ESelf        -> loadVar (unIdent selfIdent)
+  ETyExpr ty a            -> genExp a
+  ETyCast t0 e t1         -> gcast t0 e t1
+  EFree{}                 -> error "EFree is void"
+  ESelf                   -> error "Invalid use of self"
+  EListCompr{}            -> error "sugar expr"
+  EListLit{}              -> error "sugar expr"
+  EEnum{}                 -> error "sugar expr"
   where
+    geblock (mapType -> ty) var (Block ss) = withScope $ do
+      void $ declareVar ty var
+      initVarToZero ty var
+      withScope (genStmts ss)
+      loadVar var
     gcast t0 a t1 = do
       ga <- genExp a
       bitcast ga (mapType t1)
