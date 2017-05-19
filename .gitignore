@@ -24,3 +24,5 @@ auto
 /src/happy-info.txt
 /doc/lists.tex
 /doc/lists.pdf
+src/*.ll
+src/*.jl
