@@ -110,7 +110,9 @@ CustomTy. Type ::= Ident ;
 
 -- Expressions ---------------------------------------------
 
-EBlock.      Expr7     ::= "with" Type Ident Blk ;
+EBlockDecl.  Expr7     ::= "with" Type Ident Blk ;
+
+EBlock.      Expr7     ::= "with" Ident Blk ;
 
 EListCompr.  Expr7     ::= "[" Type ":" Expr "|" [ListComprStmt] "]" ;
 
@@ -183,7 +185,7 @@ LGuard.     ListComprStmt ::= "if" Expr ;
 LDecl.      ListComprStmt ::= Type Ident "=" Expr ;
 
 
-separator nonempty ListComprStmt "," ;
+separator ListComprStmt "," ;
 
 -- operators -----------------------------------------------
 

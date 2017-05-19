@@ -618,11 +618,12 @@ inferExpr_ e' = case e' of
     className <- asks (_class . _methodCtx . _methodBodyCtx)
       >>= maybe (errGeneric "use of self outside of a class") return
     return (type_ (Pointer (CustomTy className)))
-  EBlock ty var (Block ss) -> withNewLevel $ do
+  EBlockDecl ty var (Block ss) -> withNewLevel $ do
     addVar_expr ty var
     bodyctx <- asks _methodBodyCtx
     css <- withNewLevel (runReaderT (checkStmts ss) bodyctx )
-    return (TypedExpr (ty, EBlock ty var (Block css)))
+    return (TypedExpr (ty, EBlockDecl ty var (Block css)))
+  EBlock var b -> geblock var b
   EListLit{} -> error $ "sugar node" ++ show e'
   EEnum{} -> error "sugar node"
   EListCompr{} -> error "sugar node"
@@ -630,6 +631,12 @@ inferExpr_ e' = case e' of
   ETyCast{} -> error "internal node"
   where
     type_ t = TypedExpr (t, e')
+    geblock var (Block ss) = do
+      vl <- varLookup
+      ty <- lookupVarType vl var
+      bodyctx <- asks _methodBodyCtx
+      css <- withNewLevel (runReaderT (checkStmts ss) bodyctx )
+      return (TypedExpr (ty, EBlock var (Block css)))
     binBoolOp constructor op e1 e2 = do
       c1@(TypedExpr (t1, _)) <- inferExpr_ e1
       c2@(TypedExpr (t2, _)) <- inferExpr_ e2

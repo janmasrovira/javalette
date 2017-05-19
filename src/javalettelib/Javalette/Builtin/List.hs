@@ -35,7 +35,7 @@ desugarLists = transformBi subs
         staticCons ele acc = EApp (staticConsIdent tyelem) [acc, ele]
     subs (EEnum ini end) = EApp staticEnumIdent [ini, end]
     subs (EListCompr tyelem expr lss) =
-      EBlock (List tyelem) listVarIdent (
+      EBlockDecl (List tyelem) listVarIdent (
       Block (Ass (LhsIdent listVarIdent) (ENew (List tyelem))
              : desugarLStmts lss))
         where

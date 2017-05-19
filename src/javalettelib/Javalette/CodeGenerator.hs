@@ -373,7 +373,8 @@ genExp e = case e of
   ENew ptrty              -> gnew ptrty
   ENullPtr ty             -> gnullptr ty
   EMethodCall e m as      -> genMethodCall call e m as
-  EBlock ty (Ident var) b -> geblock ty var b
+  EBlockDecl ty (Ident var) b -> geblockdecl ty var b
+  EBlock (Ident var) b    -> geblock var b
   ETyExpr ty ESelf        -> loadVar (unIdent selfIdent)
   ETyExpr ty a            -> genExp a
   ETyCast t0 e t1         -> gcast t0 e t1
@@ -383,7 +384,10 @@ genExp e = case e of
   EListLit{}              -> error "sugar expr"
   EEnum{}                 -> error "sugar expr"
   where
-    geblock (mapType -> ty) var (Block ss) = withScope $ do
+    geblock var (Block ss) = do
+      withScope (genStmts ss)
+      loadVar var
+    geblockdecl (mapType -> ty) var (Block ss) = withScope $ do
       void $ declareVar ty var
       initVarToZero ty var
       withScope (genStmts ss)
