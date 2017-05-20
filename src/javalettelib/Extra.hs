@@ -66,3 +66,9 @@ unsafe = either (error . show) id . runExcept
 consMaybe :: Maybe a -> [a] -> [a]
 consMaybe (Just a) = (a:)
 consMaybe _ = id
+
+exceptCatch :: MonadError e' m => (e -> m a) -> Except e a -> m a
+exceptCatch fe = except fe return
+
+fromMaybeM :: Monad m => m a -> m (Maybe a) -> m a
+fromMaybeM ma x = x >>= maybe ma return

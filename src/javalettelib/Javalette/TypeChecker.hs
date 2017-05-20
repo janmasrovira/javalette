@@ -20,53 +20,16 @@ import qualified Data.Set                       as Set
 import           Extra
 import           Javalette.Builtin.List
 import           Javalette.Common
+import           Javalette.Error
 import           Javalette.Grammar.AbsJavalette
-
-data Error =
-  Internal String
- | FunNotDef Ident
- | DupFunDef Ident
- | DupVarDef Ident
- | VarNotDef Ident
- | MainNotDef
- | WrongTypeExpect Type Expr Type -- expected expr found
- | WrongType Expr String
- | VoidRet
- | WrongArgs Ident [[Type]] [Type]
- | MissingReturn Ident
- | ExpectedArray Expr
- | ExpectedPointerTy (Maybe Expr) Type
- | DupTypedef Ident
- | DupField Ident
- | DupStructDef Ident
- | GenericError String
- | FieldNotDef Ident
- | StructNotDef Ident
- deriving (Show)
+import           Javalette.Template
 
 type VarTable = [Map Ident Type]
 type VarLookup = Ident -> Maybe Type
-type FunTable = Map Ident TypeSignature
-type StructTable = Map Ident (Map Ident Type)
-type TypedefTable = Map Ident Type
-type ClassTable = Map Ident ClassInfo
 type Level = Int
 
 newtype CheckedProgram = Checked Program
   deriving (Show)
-
--- | static env
-data DefsTable = DefsTable {
-  _funTable      :: FunTable
-  , _structTable :: StructTable
-  , _classTable  :: ClassTable
-  }
-
-data ClassInfo = ClassInfo {
-  _parent    :: Maybe Ident
-  , _fields  :: [(Type, Ident)]
-  , _methods :: FunTable
-  }
 
 data MethodCtx = MethodCtx {
   _class       :: Maybe Ident
@@ -80,7 +43,7 @@ data MethodBodyCtx = MethodBodyCtx {
 
 data ExprCtx = ExprCtx {
   _methodBodyCtx :: MethodBodyCtx
-  , _varlookup :: VarLookup
+  , _varlookup   :: VarLookup
   }
 
 newtype TypedExpr = TypedExpr (Type, Expr)
@@ -88,139 +51,6 @@ newtype TypedExpr = TypedExpr (Type, Expr)
 typedExpr :: TypedExpr -> Expr
 typedExpr (TypedExpr (t, e)) = ETyExpr t e
 
-predefinedFunTable :: FunTable
-predefinedFunTable = Map.fromList [
-  (Ident "printInt", (Void, [Int]))
-  , (Ident "printInt_", (Void, [Int]))
-  , (Ident "printDouble", (Void, [Double]))
-  , (Ident "printDouble_", (Void, [Double]))
-  , (Ident "printString", (Void, [String]))
-  , (Ident "printString_", (Void, [String]))
-  , (Ident "readInt", (Int, []))
-  , (Ident "readDouble", (Double, []))
-  ]
-
-errDupFunDef :: MonadError Error m => Ident -> m a
-errDupFunDef = throwError . DupFunDef
-
-errDupField :: MonadError Error m => Ident -> m a
-errDupField = throwError . DupField
-
-errDupStructDef :: MonadError Error m => Ident -> m a
-errDupStructDef = throwError . DupStructDef
-
-errDupTypedef :: MonadError Error m => Ident -> m a
-errDupTypedef = throwError . DupTypedef
-
-errDupVarDef :: MonadError Error m => Ident -> m a
-errDupVarDef = throwError . DupVarDef
-
-errFunNotDef :: MonadError Error m => Ident -> m a
-errFunNotDef = throwError . FunNotDef
-
-errStructNotDef :: MonadError Error m => Ident -> m a
-errStructNotDef = throwError . StructNotDef
-
-errFieldNotDef :: MonadError Error m => Ident -> m a
-errFieldNotDef = throwError . FieldNotDef
-
-errMainNotDef :: MonadError Error m => m a
-errMainNotDef = throwError MainNotDef
-
-errVarNotDef :: MonadError Error m => Ident -> m a
-errVarNotDef = throwError . VarNotDef
-
-errBadArgs :: MonadError Error m => Ident -> [[Type]] -> [Type] -> m a
-errBadArgs fun expected given =
-  throwError (WrongArgs fun expected given)
-
-errWrongTypeExpect :: MonadError Error m => Type -> Expr -> Type -> m a
-errWrongTypeExpect expected e found = throwError (WrongTypeExpect expected e found)
-
-errWrongType :: MonadError Error m => Expr -> String -> m a
-errWrongType expr msg = throwError (WrongType expr msg)
-
-errNoArray :: MonadError Error m => Expr -> m a
-errNoArray = throwError . ExpectedArray
-
-errNoPointer :: MonadError Error m => (Maybe Expr) -> Type -> m a
-errNoPointer e = throwError . ExpectedPointerTy e
-
-errVoidRet :: MonadError Error m => m a
-errVoidRet = throwError VoidRet
-
-errMissingRet :: MonadError Error m => Ident -> m a
-errMissingRet = throwError . MissingReturn
-
-errGeneric :: MonadError Error m => String -> m a
-errGeneric = throwError . GenericError
-
--- | Scans the types of all definitions.
-buildFunTable :: forall m. MonadError Error m => Program -> m FunTable
-buildFunTable (Prog ds) = foldM addDef predefinedFunTable ds
-  where
-    addDef tbl def =
-      case def of
-        TopFunDef fdef@(FunDef _ name _ _) ->
-          case insertLookup name signature tbl of
-            (Nothing, t') -> return t'
-            _             -> errDupFunDef name
-          where
-            signature = typeSignature fdef
-        _ -> return tbl
-
-buildDefsTable :: MonadError Error m => Program -> m DefsTable
-buildDefsTable p = do
-  _funTable <- buildFunTable p
-  _structTable <- buildStructTable p
-  _classTable <- buildClassTable p
-  return DefsTable{..}
-
-buildClassTable :: forall m. MonadError Error m => Program -> m ClassTable
-buildClassTable (Prog ds) = foldM addClass mempty ds
-  where
-    addClass tbl (ClassDef namep citems) =
-      case insertLookup name clinfo tbl of
-        (Nothing, t') -> return t'
-        _             -> errDupClass
-      where
-        clinfo = ClassInfo {..}
-        _fields = concatMap catDeclItem [ di | ClassField di <- citems ]
-        _methods = Map.fromList [ funSignature d | ClassMethod d <- citems ]
-        errDupClass = errGeneric $ "Duplicate class definition " ++ show name
-        (name, _parent) = case namep of
-          Parent a b -> (a, Just b)
-          NoParent a -> (a, Nothing)
-    addClass tbl _ = return tbl
-
-buildStructTable :: forall m. MonadError Error m => Program -> m StructTable
-buildStructTable (Prog ds) = foldM addStruct mempty ds
-  where
-    addStruct tbl (StructDef name items) = do
-      when (name `Map.member` tbl) (errDupStructDef name)
-      structInfo <- foldM addItem mempty items
-      return $ Map.insert name structInfo tbl
-        where
-          addItem t (DeclItem ty idents) = foldM (addField ty) t idents
-          addField :: Type -> Map Ident Type -> Ident -> m (Map Ident Type)
-          addField ty t ident =
-            case insertLookup ident ty t of
-              (Nothing, t') -> return t'
-              _             -> errDupField ident
-    addStruct tbl _ = return tbl
-
--- TODO: add support for transitive typedefs.
-buildTypedefsTable :: MonadError Error m => Program -> m (Map Ident Type)
-buildTypedefsTable (Prog ds) = foldM addTypedef mempty ds
-  where
-    addTypedef tbl def =
-      case def of
-        TypeDef realty alias -> do
-          when (alias == realty) (errGeneric "typedef loop")
-          case insertLookup alias (Pointer (CustomTy realty)) tbl of
-            (Nothing, t') -> return t'
-            _             -> errGeneric "duplicated alias definition"
-        _ -> return tbl
 
 addVar_mtd :: (MonadReader MethodBodyCtx m, MonadState VarTable m, MonadError Error m)
   => Type -> Ident -> m ()
@@ -258,29 +88,23 @@ varLookup = do
 -- | Checks that a program is type-correct.
 checkProgram :: MonadError Error m => Program -> m (DefsTable, CheckedProgram)
 checkProgram p0 = do
-  p1@(Prog ds) <- preprocess (builtinListsTransform p0)
+  p1@(Prog ds) <-
+    exceptCatch errGeneric . subsObjTypesToPointersProg
+    >=> exceptCatch errGeneric . substAliasProg
+    >=> return . builtinListsTransform
+    $ p0
   ft1 <- buildDefsTable p1
   flip runReaderT ft1 $ do
     checkMainExists
     cds <- mapM checkTopDef ds
-    -- TODO: append polymorphic classes, build defstable again.
     return (ft1, Checked (Prog cds))
 
 checkTopDef :: (MonadReader DefsTable m, MonadError Error m) => TopDef -> m TopDef
-checkTopDef def = case def of
+checkTopDef (noTemplateDef -> def) = NoTemplateDef <$> case def of
   TopFunDef{} -> checkTopFunDef def
   ClassDef{}  -> checkClassDef def
   StructDef{} -> return def
   TypeDef{}   -> return def
-
-preprocess :: MonadError Error m => Program -> m Program
-preprocess = substAliasProg >=> subsObjTypesToPointersProg
-
-substAliasProg :: MonadError Error m => Program -> m Program
-substAliasProg p = (`substAlias`p) <$> buildTypedefsTable p
-
-subsObjTypesToPointersProg :: MonadError Error f => Program -> f Program
-subsObjTypesToPointersProg p = (`substObjTypesToPointers`p) <$> buildClassTable p
 
 -- | Checks that the main function is defined.
 checkMainExists :: (MonadReader DefsTable m, MonadError Error m) => m ()
@@ -292,7 +116,7 @@ checkMainExists = do
   where mainFun = Ident "main"
 
 
-checkTopFunDef :: (MonadReader DefsTable m, MonadError Error m) => TopDef -> m TopDef
+checkTopFunDef :: (MonadReader DefsTable m, MonadError Error m) => IdentDef -> m IdentDef
 checkTopFunDef tdef = do
   funt <- ask
   let methodctx = MethodCtx {
@@ -321,7 +145,7 @@ checkFunDef' inivars (FunDef ret fun args (Block s)) = do
   unless (ret == Void) (checkReachRet fun s)
   return  (FunDef ret fun args (Block cs))
     where
-      addArg (Argument t var) = addVar_mtd t var
+      addArg (Argument (noTemplate -> t) var) = addVar_mtd t var
 
 
 -- | Checks that a sequence of statements are type-correct.
@@ -329,7 +153,7 @@ checkStmts :: (MonadState VarTable m, MonadReader MethodBodyCtx m, MonadError Er
   => [Stmt] -> m [Stmt]
 checkStmts = mapM checkStmt
 
-checkClassDef :: forall m. (MonadReader DefsTable m, MonadError Error m) => TopDef -> m TopDef
+checkClassDef :: forall m. (MonadReader DefsTable m, MonadError Error m) => IdentDef -> m IdentDef
 checkClassDef (ClassDef nm items) = do
   defs <- ask
   let ctx = MethodCtx { _class = Just name, _defsTable = defs }
@@ -337,7 +161,8 @@ checkClassDef (ClassDef nm items) = do
         (_fields <$> Map.lookup name (_classTable defs))
       chkItem :: ClassItem -> m ClassItem
       chkItem ci = case ci of
-        ClassMethod m -> ClassMethod <$> runReaderT (checkFunDef' fields m) ctx
+        -- ClassMethod m -> ClassMethod <$> runReaderT (checkFunDef' fields m) ctx
+        m@ClassMethod{} -> (funToMethod) <$> runReaderT (checkFunDef' fields (methodToFun m)) ctx
         _ -> return ci
   chkitems <- mapM chkItem items
   return (ClassDef nm chkitems)
@@ -381,7 +206,7 @@ checkStmt = go
         Empty -> return s
         SExp e -> SExp <$> chkExpr Void e
         BStmt (Block b) -> BStmt . Block <$> gos1 b
-        Decl ty itms -> Decl ty <$> mapM checkItem itms
+        Decl (noTemplate -> ty) itms -> Decl (NoTemplate ty) <$> mapM checkItem itms
           where checkItem itm =
                   case itm of
                     NoInit var -> addVar_mtd ty var >> return itm
@@ -426,7 +251,7 @@ checkStmt = go
         SIter t var arr s1 -> do
           carr <- chkExpr (Array t) arr
           withNewLevel $ do
-            addVar_mtd t var
+            addVar_mtd (noTemplate t) var
             cs1 <- go s1
             return $ SIter t var arr cs1
       where
@@ -480,33 +305,6 @@ checkExpr_ tytarget = inferExpr_ >=> castMaybe tytarget
 lookupVarType :: MonadError Error m => VarLookup -> Ident -> m Type
 lookupVarType vl var = maybe (errVarNotDef var) return (vl var)
 
--- | Substitutes typedef aliases with their real type.
-substAlias :: TypedefTable -> Program -> Program
-substAlias tbl = transformBi got
-  where
-    got ty@(CustomTy iden) = fromMaybe ty $ Map.lookup iden tbl
-    got ty                 = ty
-
-substObjTypesToPointers :: ClassTable -> Program -> Program
-substObjTypesToPointers tbl = transformBi unmarknew . rewriteBi unmarkty . rewriteBi markty . transformBi marknews
-  where
-    marknews e
-      | ENew (CustomTy (Ident i)) <- e = ENew (CustomTy (Ident (newmark ++ i)))
-      | otherwise = e
-    unmarknew ty
-      | CustomTy (Ident i) <- ty, newmark == take (length newmark) i =
-          CustomTy (Ident (drop (length newmark) i))
-      | otherwise = ty
-    markty ty
-      | CustomTy iden <- ty, Map.member iden tbl = Just (CustomTy (putmark iden))
-      | otherwise = Nothing
-    xxx = ":mark:"
-    newmark = ":new:"
-    putmark (Ident i) = Ident (xxx ++ i)
-    unmarkty ty
-      | CustomTy (Ident i) <- ty, xxx == take (length xxx) i =
-          Just (Pointer (CustomTy (Ident (drop (length xxx) i))))
-      | otherwise = Nothing
 
 lookupLhsType :: MonadError Error m => StructTable -> VarLookup -> Lhs -> m Type
 lookupLhsType structs vl lhs = case lhs of
@@ -520,7 +318,7 @@ lookupLhsType structs vl lhs = case lhs of
 
 collectListElemTypes :: CheckedProgram -> Set Type
 collectListElemTypes (Checked p) = Set.fromList
-  [ tyelem | ETyExpr (List tyelem) _ <- universeBi p ]
+  [ tyelem | ETyExpr (List (noTemplate -> tyelem)) _ <- universeBi p ]
 
 
 lookupIxArrayType :: (MonadError Error m) => VarLookup -> Ident -> [a] -> m Type
@@ -555,7 +353,7 @@ inferExpr_ e' = case e' of
   ENullPtr ty -> case ty of
     Pointer{} -> return (type_ ty)
     _         -> errNoPointer (Just e') ty
-  ENew ty -> return (type_ (Pointer ty))
+  ENew (noTemplate -> ty) -> return (type_ (Pointer ty))
   EVar var -> do
     vl <- asks _varlookup
     type_ <$> lookupVarType vl var
@@ -585,10 +383,10 @@ inferExpr_ e' = case e' of
           else errNoArray a
       _ -> errGeneric $ "wrong field " ++ show f
   EArrInit telem (map unArrayIx -> dims) -> do
-    when (isArrayType telem) (errGeneric "expected non-array type")
+    when (isArrayType (noTemplate telem)) (errGeneric "expected non-array type")
     cdims <- mapM (checkExpr Int) dims
-    let ty = iteratek (length dims) Array telem
-    return (TypedExpr (ty, EArrInit telem (map ArrIx cdims)))
+    let ty = iteratek (length dims) (NoTemplate . Array) telem
+    return (TypedExpr (noTemplate ty, EArrInit telem (map ArrIx cdims)))
   EArrIx e (map unArrayIx -> eixs) -> do
     ce@(TypedExpr (te, _)) <- inferExpr_ e
     ixs <- map ArrIx <$> mapM (checkExpr Int) eixs
@@ -619,10 +417,10 @@ inferExpr_ e' = case e' of
       >>= maybe (errGeneric "use of self outside of a class") return
     return (type_ (Pointer (CustomTy className)))
   EBlockDecl ty var (Block ss) -> withNewLevel $ do
-    addVar_expr ty var
+    addVar_expr (noTemplate ty) var
     bodyctx <- asks _methodBodyCtx
     css <- withNewLevel (runReaderT (checkStmts ss) bodyctx )
-    return (TypedExpr (ty, EBlockDecl ty var (Block css)))
+    return (TypedExpr (noTemplate ty, EBlockDecl ty var (Block css)))
   EBlock var b -> geblock var b
   EListLit{} -> error $ "sugar node" ++ show e'
   EEnum{} -> error "sugar node"

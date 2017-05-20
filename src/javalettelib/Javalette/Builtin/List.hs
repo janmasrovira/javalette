@@ -1,3 +1,4 @@
+{-# LANGUAGE ViewPatterns #-}
 module Javalette.Builtin.List (
   builtinListsTransform
   ) where
@@ -6,6 +7,7 @@ import           Data.Generics.Uniplate.Data
 import           Data.Set                       (Set)
 import qualified Data.Set                       as Set
 import           Extra
+import           Javalette.Common
 import           Javalette.Grammar.AbsJavalette
 
 -- | This transformation should be applied before the preprocess.
@@ -29,20 +31,21 @@ desugarLists :: Program -> Program
 desugarLists = transformBi subs
   where
     subs :: Expr -> Expr
-    subs (EListLit tyelem elems) = foldr staticCons (ENew (List tyelem)) elems
+    subs (EListLit (noTemplate -> tyelem) elems) =
+      foldr staticCons (ENew (NoTemplate (List (NoTemplate tyelem)))) elems
       where
         staticCons :: Expr -> Expr -> Expr
         staticCons ele acc = EApp (staticConsIdent tyelem) [acc, ele]
     subs (EEnum ini end) = EApp staticEnumIdent [ini, end]
     subs (EListCompr tyelem expr lss) =
-      EBlockDecl (List tyelem) listVarIdent (
-      Block (Ass (LhsIdent listVarIdent) (ENew (List tyelem))
+      EBlockDecl (NoTemplate (List (tyelem))) listVarIdent (
+      Block (Ass (LhsIdent listVarIdent) (ENew (NoTemplate (List tyelem)))
              : desugarLStmts lss))
         where
           desugarLStmts :: [ListComprStmt] -> [Stmt]
           desugarLStmts (s:ss) = case s of
             LGenerator tyvar var lst -> [
-              Decl (List tyvar) [Init itVarIdent (EMethodCall lst iteratorIdent [])]
+              Decl (NoTemplate (List tyvar)) [Init itVarIdent (EMethodCall lst iteratorIdent [])]
               , While (Not (EMethodCall (EVar itVarIdent) emptyIdent []))
                 (BStmt $ Block $ [
                     Decl tyvar [Init var (EMethodCall (EVar itVarIdent) popIdent [])]
@@ -64,22 +67,23 @@ desugarLists = transformBi subs
 
 collectListElemTypes :: Program -> Set Type
 collectListElemTypes p =
-  Set.fromList $ [ tyelem | EListLit tyelem _ <- universeBi p ] ++
-  [ Int | EEnum _ _ <- universeBi p ] ++
-  [ tyelem | List tyelem <- universeBi p ]
+  Set.fromList $ [ noTemplate tyelem | EListLit tyelem _ <- universeBi p ] ++
+  -- [ Int | a@(EEnum _ _) <- universeBi p ] ++
+  [ error $ "enum: " ++ show a | a@(EEnum _ _) <- universeBi p ] ++
+  [ noTemplate tyelem | List tyelem <- universeBi p ]
 
 substListTypes :: Program -> Program
 substListTypes = rewriteBi subs
   where
     subs ty
-      | List tyelem <- ty = Just (listType tyelem)
+      | List (noTemplate -> tyelem) <- ty = Just (listType tyelem)
       | otherwise = Nothing
 
 listType :: Type -> Type
 listType = CustomTy . listIdent
 
 listIdent :: Type -> Ident
-listIdent tyelem = typeToIdent (List tyelem)
+listIdent tyelem = typeToIdent (List (NoTemplate tyelem))
 
 emptyIdent :: Ident
 emptyIdent = Ident "empty"
@@ -108,36 +112,22 @@ staticConsIdent tyelem = Ident ("jlist.cons." ++ typeToIdentStr tyelem)
 staticEnumIdent :: Ident
 staticEnumIdent = Ident ("jlist.enum." ++ typeToIdentStr Int)
 
-typeToIdent :: Type -> Ident
-typeToIdent = Ident . typeToIdentStr
-
-typeToIdentStr :: Type -> String
-typeToIdentStr ty = case ty of
-  Int                -> "int"
-  Double             -> "double"
-  CustomTy (Ident i) -> i
-  Bool               -> "boolean"
-  List t             -> "jlist." ++ typeToIdentStr t
-  Array t            -> "array." ++ typeToIdentStr t
-  Pointer t          -> parens (typeToIdentStr t) ++ "*";
-  _                  -> error "typetoident"
-
 
 templateNodeStructDef :: Type -> TopDef
 templateNodeStructDef tyelem =
-  StructDef
+  NoTemplateDef $ StructDef
     (templateNodeIdent tyelem)
-    [ DeclItem tyelem [Ident "elem"]
-    , DeclItem (Pointer (CustomTy (templateNodeIdent tyelem))) [Ident "next"]
+    [ DeclItem (NoTemplate tyelem) [Ident "elem"]
+    , DeclItem (NoTemplate $ Pointer (CustomTy (templateNodeIdent tyelem))) [Ident "next"]
     ]
 
 templateStaticConsDef :: Type -> TopDef
 templateStaticConsDef tyelem =
-  TopFunDef
+  NoTemplateDef $ TopFunDef
     (FunDef
        (listType tyelem)
        (staticConsIdent tyelem)
-       [Argument (listType tyelem) (Ident "l"), Argument tyelem (Ident "x")]
+       [Argument (NoTemplate $ listType tyelem) (Ident "l"), Argument (NoTemplate tyelem) (Ident "x")]
        (Block
           [ SExp
               (EMethodCall (EVar (Ident "l")) (Ident "cons") [EVar (Ident "x")])
@@ -146,15 +136,15 @@ templateStaticConsDef tyelem =
 
 templateStaticEnumDef :: TopDef
 templateStaticEnumDef = let tyelem = Int in
-  TopFunDef
+  NoTemplateDef $ TopFunDef
     (FunDef
        (listType tyelem)
        staticEnumIdent
-       [Argument Int (Ident "a"), Argument Int (Ident "b")]
+       [Argument (NoTemplate Int) (Ident "a"), Argument (NoTemplate Int) (Ident "b")]
        (Block
           [ Decl
-              (CustomTy (listIdent tyelem))
-              [Init (Ident "l") (ENew (CustomTy (listIdent tyelem)))]
+              (NoTemplate (CustomTy (listIdent tyelem)))
+              [Init (Ident "l") (ENew (NoTemplate (CustomTy (listIdent tyelem))))]
           , While
               (ERel (EVar (Ident "a")) LE (EVar (Ident "b")))
               (BStmt
@@ -170,371 +160,372 @@ templateStaticEnumDef = let tyelem = Int in
           ]))
 
 templateListClassDef :: Type -> TopDef
-templateListClassDef tyelem =
-  let identSetPtr = Ident "private.setPtr"
-      identGetPtr = Ident "private.getPtr"
-      identPtrAt = Ident "private.ptrAt"
-  in ClassDef
-       (NoParent (listIdent tyelem))
-       [ ClassField
-           (DeclItem
-              (Pointer (CustomTy (templateNodeIdent tyelem)))
-              [Ident "first"])
-       , ClassMethod
-           (FunDef
-              Void
-              (Ident "concat")
-              [Argument (listType tyelem) (Ident "l")]
-              (Block
-                 [ Cond
-                     (EMethodCall ESelf (Ident "empty") [])
-                     (BStmt
-                        (Block
-                           [ Ass
-                               (LhsIdent (Ident "first"))
-                               (EMethodCall
-                                  (EVar (Ident "l"))
-                                  identGetPtr
-                                  [])
-                           , VReturn
-                           ]))
-                 , Decl
-                     (nodePtrType tyelem)
-                     [ Init
-                         (Ident "last")
-                         (EMethodCall
-                            ESelf
-                            identPtrAt
-                            [ EAdd
-                                (EMethodCall ESelf (Ident "length") [])
-                                Minus
-                                (ELitInt 1)
-                            ])
-                     ]
-                 , Ass
-                     (LhsPtr (Ident "last") (Ident "next"))
-                     (EMethodCall (EVar (Ident "l")) identGetPtr [])
-                 ]))
-       , ClassMethod
-           (FunDef
-              Void
-              (Ident "vpop")
-              []
-              (Block
-                 [ Ass
-                     (LhsIdent (Ident "first"))
-                     (EDeref (EVar (Ident "first")) (Ident "next"))
-                 ]))
-       , ClassMethod
-           (FunDef
-              (listType tyelem)
-              (Ident "shallowCopy")
-              []
-              (Block
-                 [ Decl
-                     (listType tyelem)
-                     [Init (Ident "c") (ENew (listType tyelem))]
-                 , Decl
-                     (Array tyelem)
-                     [Init (Ident "a") (EMethodCall ESelf (Ident "toArray") [])]
-                 , Decl
-                     Int
-                     [ Init
-                         (Ident "i")
-                         (EAdd
-                            (EField (EVar (Ident "a")) (Ident "length"))
-                            Minus
-                            (ELitInt 1))
-                     ]
-                 , While
-                     (ERel (EVar (Ident "i")) GE (ELitInt 0))
-                     (BStmt
-                        (Block
-                           [ SExp
-                               (EMethodCall
-                                  (EVar (Ident "c"))
-                                  (Ident "cons")
-                                  [ EArrIx
-                                      (EVar (Ident "a"))
-                                      [ArrIx (EVar (Ident "i"))]
-                                  ])
-                           , Decr (Ident "i")
-                           ]))
-                 , Return (EVar (Ident "c"))
-                 ]))
-       , ClassMethod
-           (FunDef
-              (Array tyelem)
-              (Ident "toArray")
-              []
-              (Block
-                 [ Decl
-                     (listType tyelem)
-                     [Init (Ident "it") (EMethodCall ESelf iteratorIdent [])]
-                 , Decl
-                     (Array tyelem)
-                     [ Init
-                         (Ident "a")
-                         (EArrInit
-                            tyelem
-                            [ArrIx (EMethodCall ESelf (Ident "length") [])])
-                     ]
-                 , Decl Int [Init (Ident "i") (ELitInt 0)]
-                 , While
-                     (ERel
-                        (EVar (Ident "i"))
-                        LTH
-                        (EField (EVar (Ident "a")) (Ident "length")))
-                     (BStmt
-                        (Block
-                           [ Ass
-                               (LhsArray (Ident "a") [ArrIx (EVar (Ident "i"))])
-                               (EMethodCall (EVar (Ident "it")) popIdent [])
-                           , Incr (Ident "i")
-                           ]))
-                 , Return (EVar (Ident "a"))
-                 ]))
-       , ClassMethod
-           (FunDef
-              tyelem
-              (Ident "remove")
-              [Argument Int (Ident "ix")]
-              (Block
-                 [ Decl tyelem [NoInit (Ident "r")]
-                 , CondElse
-                     (ERel (EVar (Ident "ix")) EQU (ELitInt 0))
-                     (BStmt
-                        (Block
-                           [ Ass
-                               (LhsIdent (Ident "r"))
-                               (EDeref (EVar (Ident "first")) (Ident "elem"))
-                           , Ass
-                               (LhsIdent (Ident "first"))
-                               (EDeref (EVar (Ident "first")) (Ident "next"))
-                           ]))
-                     (BStmt
-                        (Block
-                           [ Decl
-                               (nodePtrType tyelem)
-                               [ Init
-                                   (Ident "prev")
-                                   (EMethodCall
-                                      ESelf
-                                      identPtrAt
-                                      [ EAdd
-                                          (EVar (Ident "ix"))
-                                          Minus
-                                          (ELitInt 1)
-                                      ])
-                               ]
-                           , Ass
-                               (LhsIdent (Ident "r"))
-                               (EDeref
-                                  (EDeref (EVar (Ident "prev")) (Ident "next"))
-                                  (Ident "elem"))
-                           , Ass
-                               (LhsPtr (Ident "prev") (Ident "next"))
-                               (EDeref
-                                  (EDeref (EVar (Ident "prev")) (Ident "next"))
-                                  (Ident "next"))
-                           ]))
-                 , Return (EVar (Ident "r"))
-                 ]))
-       , ClassMethod
-           (FunDef
-              Void
-              (Ident "insert")
-              [Argument Int (Ident "ix"), Argument tyelem (Ident "x")]
-              (Block
-                 [ Decl
-                     (nodePtrType tyelem)
-                     [Init (Ident "xnode") (ENew (nodeType tyelem))]
-                 , Ass
-                     (LhsPtr (Ident "xnode") (Ident "elem"))
-                     (EVar (Ident "x"))
-                 , CondElse
-                     (ERel (EVar (Ident "ix")) EQU (ELitInt 0))
-                     (BStmt
-                        (Block
-                           [ Ass
-                               (LhsPtr (Ident "xnode") (Ident "next"))
-                               (EVar (Ident "first"))
-                           , Ass
-                               (LhsIdent (Ident "first"))
-                               (EVar (Ident "xnode"))
-                           ]))
-                     (BStmt
-                        (Block
-                           [ Decl
-                               (nodePtrType tyelem)
-                               [ Init
-                                   (Ident "p")
-                                   (EMethodCall
-                                      ESelf
-                                      identPtrAt
-                                      [ EAdd
-                                          (EVar (Ident "ix"))
-                                          Minus
-                                          (ELitInt 1)
-                                      ])
-                               ]
-                           , Ass
-                               (LhsPtr (Ident "xnode") (Ident "next"))
-                               (EDeref (EVar (Ident "p")) (Ident "next"))
-                           , Ass
-                               (LhsPtr (Ident "p") (Ident "next"))
-                               (EVar (Ident "xnode"))
-                           ]))
-                 ]))
-       , ClassMethod
-           (FunDef
-              Void
-              appendIdent
-              [Argument tyelem (Ident "d")]
-              (Block
-                 [ SExp
-                     (EMethodCall
-                        ESelf
-                        (Ident "insert")
-                        [ EMethodCall ESelf (Ident "length") []
-                        , EVar (Ident "d")
-                        ])
-                 ]))
-       , ClassMethod
-           (FunDef
-              Void
-              (Ident "cons")
-              [Argument tyelem (Ident "x")]
-              (Block
-                 [ SExp
-                     (EMethodCall
-                        ESelf
-                        (Ident "insert")
-                        [ELitInt 0, EVar (Ident "x")])
-                 ]))
-       , ClassMethod
-           (FunDef
-              tyelem
-              popIdent
-              []
-              (Block [Return (EMethodCall ESelf (Ident "remove") [ELitInt 0])]))
-       , ClassMethod
-           (FunDef
-              (CustomTy (listIdent tyelem))
-              iteratorIdent
-              []
-              (Block
-                 [ Decl
-                     (CustomTy (listIdent tyelem))
-                     [Init (Ident "l") (ENew (CustomTy (listIdent tyelem)))]
-                 , SExp
-                     (EMethodCall
-                        (EVar (Ident "l"))
-                        identSetPtr
-                        [EMethodCall ESelf identGetPtr []])
-                 , Return (EVar (Ident "l"))
-                 ]))
-       , ClassMethod
-           (FunDef
-              (nodePtrType tyelem)
-              identPtrAt
-              [Argument Int (Ident "ix")]
-              (Block
-                 [ Decl
-                     (nodePtrType tyelem)
-                     [Init (Ident "r") (EVar (Ident "first"))]
-                 , While
-                     (ERel (EVar (Ident "ix")) GTH (ELitInt 0))
-                     (BStmt
-                        (Block
-                           [ Decr (Ident "ix")
-                           , Ass
-                               (LhsIdent (Ident "r"))
-                               (EDeref (EVar (Ident "r")) (Ident "next"))
-                           ]))
-                 , Return (EVar (Ident "r"))
-                 ]))
-       , ClassMethod
-           (FunDef
-              Void
-              (Ident "set")
-              [Argument Int (Ident "ix"), Argument tyelem (Ident "x")]
-              (Block
-                 [ Decl
-                     (nodePtrType tyelem)
-                     [ Init
-                         (Ident "p")
-                         (EMethodCall ESelf identPtrAt [EVar (Ident "ix")])
-                     ]
-                 , Ass (LhsPtr (Ident "p") (Ident "elem")) (EVar (Ident "x"))
-                 ]))
-       , ClassMethod
-           (FunDef
-              tyelem
-              (Ident "at")
-              [Argument Int (Ident "ix")]
-              (Block
-                 [ Decl
-                     (nodePtrType tyelem)
-                     [ Init
-                         (Ident "p")
-                         (EMethodCall ESelf identPtrAt [EVar (Ident "ix")])
-                     ]
-                 , Return (EDeref (EVar (Ident "p")) (Ident "elem"))
-                 ]))
-       , ClassMethod
-           (FunDef
-              (nodePtrType tyelem)
-              identGetPtr
-              []
-              (Block [Return (EVar (Ident "first"))]))
-       , ClassMethod
-           (FunDef
-              Void
-              identSetPtr
-              [Argument (nodePtrType tyelem) (Ident "ptr")]
-              (Block [Ass (LhsIdent (Ident "first")) (EVar (Ident "ptr"))]))
-       , ClassMethod
-           (FunDef
-              Bool
-              emptyIdent
-              []
-              (Block
-                 [ Return
-                     (ERel
-                        (ELitInt 0)
-                        EQU
-                        (EMethodCall ESelf (Ident "length") []))
-                 ]))
-       , ClassMethod
-           (FunDef
-              Int
-              (Ident "length")
-              []
-              (Block
-                 [ Decl
-                     (Pointer (CustomTy (templateNodeIdent tyelem)))
-                     [Init (Ident "tmp") (EVar (Ident "first"))]
-                 , Decl Int [Init (Ident "l") (ELitInt 0)]
-                 , While
-                     (ERel
-                        (EVar (Ident "tmp"))
-                        NE
-                        (ENullPtr
-                           (Pointer (CustomTy (templateNodeIdent tyelem)))))
-                     (BStmt
-                        (Block
-                           [ Incr (Ident "l")
-                           , Ass
-                               (LhsIdent (Ident "tmp"))
-                               (EDeref (EVar (Ident "tmp")) (Ident "next"))
-                           ]))
-                 , Return (EVar (Ident "l"))
-                 ]))
-       , ClassMethod
-           (FunDef
-              tyelem
-              (Ident "head")
-              []
-              (Block [Return (EDeref (EVar (Ident "first")) (Ident "elem"))]))
-       ]
+templateListClassDef t = templateStaticEnumDef
+-- templateListClassDef tyelem =
+--   let identSetPtr = Ident "private.setPtr"
+--       identGetPtr = Ident "private.getPtr"
+--       identPtrAt = Ident "private.ptrAt"
+--   in ClassDef
+--        (NoParent (listIdent tyelem))
+--        [ ClassField
+--            (DeclItem
+--               (Pointer (CustomTy (templateNodeIdent tyelem)))
+--               [Ident "first"])
+--        , ClassMethod
+--            (FunDef
+--               Void
+--               (Ident "concat")
+--               [Argument (listType tyelem) (Ident "l")]
+--               (Block
+--                  [ Cond
+--                      (EMethodCall ESelf (Ident "empty") [])
+--                      (BStmt
+--                         (Block
+--                            [ Ass
+--                                (LhsIdent (Ident "first"))
+--                                (EMethodCall
+--                                   (EVar (Ident "l"))
+--                                   identGetPtr
+--                                   [])
+--                            , VReturn
+--                            ]))
+--                  , Decl
+--                      (nodePtrType tyelem)
+--                      [ Init
+--                          (Ident "last")
+--                          (EMethodCall
+--                             ESelf
+--                             identPtrAt
+--                             [ EAdd
+--                                 (EMethodCall ESelf (Ident "length") [])
+--                                 Minus
+--                                 (ELitInt 1)
+--                             ])
+--                      ]
+--                  , Ass
+--                      (LhsPtr (Ident "last") (Ident "next"))
+--                      (EMethodCall (EVar (Ident "l")) identGetPtr [])
+--                  ]))
+--        , ClassMethod
+--            (FunDef
+--               Void
+--               (Ident "vpop")
+--               []
+--               (Block
+--                  [ Ass
+--                      (LhsIdent (Ident "first"))
+--                      (EDeref (EVar (Ident "first")) (Ident "next"))
+--                  ]))
+--        , ClassMethod
+--            (FunDef
+--               (listType tyelem)
+--               (Ident "shallowCopy")
+--               []
+--               (Block
+--                  [ Decl
+--                      (listType tyelem)
+--                      [Init (Ident "c") (ENew (listType tyelem))]
+--                  , Decl
+--                      (Array tyelem)
+--                      [Init (Ident "a") (EMethodCall ESelf (Ident "toArray") [])]
+--                  , Decl
+--                      Int
+--                      [ Init
+--                          (Ident "i")
+--                          (EAdd
+--                             (EField (EVar (Ident "a")) (Ident "length"))
+--                             Minus
+--                             (ELitInt 1))
+--                      ]
+--                  , While
+--                      (ERel (EVar (Ident "i")) GE (ELitInt 0))
+--                      (BStmt
+--                         (Block
+--                            [ SExp
+--                                (EMethodCall
+--                                   (EVar (Ident "c"))
+--                                   (Ident "cons")
+--                                   [ EArrIx
+--                                       (EVar (Ident "a"))
+--                                       [ArrIx (EVar (Ident "i"))]
+--                                   ])
+--                            , Decr (Ident "i")
+--                            ]))
+--                  , Return (EVar (Ident "c"))
+--                  ]))
+--        , ClassMethod
+--            (FunDef
+--               (Array tyelem)
+--               (Ident "toArray")
+--               []
+--               (Block
+--                  [ Decl
+--                      (listType tyelem)
+--                      [Init (Ident "it") (EMethodCall ESelf iteratorIdent [])]
+--                  , Decl
+--                      (Array tyelem)
+--                      [ Init
+--                          (Ident "a")
+--                          (EArrInit
+--                             tyelem
+--                             [ArrIx (EMethodCall ESelf (Ident "length") [])])
+--                      ]
+--                  , Decl Int [Init (Ident "i") (ELitInt 0)]
+--                  , While
+--                      (ERel
+--                         (EVar (Ident "i"))
+--                         LTH
+--                         (EField (EVar (Ident "a")) (Ident "length")))
+--                      (BStmt
+--                         (Block
+--                            [ Ass
+--                                (LhsArray (Ident "a") [ArrIx (EVar (Ident "i"))])
+--                                (EMethodCall (EVar (Ident "it")) popIdent [])
+--                            , Incr (Ident "i")
+--                            ]))
+--                  , Return (EVar (Ident "a"))
+--                  ]))
+--        , ClassMethod
+--            (FunDef
+--               tyelem
+--               (Ident "remove")
+--               [Argument Int (Ident "ix")]
+--               (Block
+--                  [ Decl tyelem [NoInit (Ident "r")]
+--                  , CondElse
+--                      (ERel (EVar (Ident "ix")) EQU (ELitInt 0))
+--                      (BStmt
+--                         (Block
+--                            [ Ass
+--                                (LhsIdent (Ident "r"))
+--                                (EDeref (EVar (Ident "first")) (Ident "elem"))
+--                            , Ass
+--                                (LhsIdent (Ident "first"))
+--                                (EDeref (EVar (Ident "first")) (Ident "next"))
+--                            ]))
+--                      (BStmt
+--                         (Block
+--                            [ Decl
+--                                (nodePtrType tyelem)
+--                                [ Init
+--                                    (Ident "prev")
+--                                    (EMethodCall
+--                                       ESelf
+--                                       identPtrAt
+--                                       [ EAdd
+--                                           (EVar (Ident "ix"))
+--                                           Minus
+--                                           (ELitInt 1)
+--                                       ])
+--                                ]
+--                            , Ass
+--                                (LhsIdent (Ident "r"))
+--                                (EDeref
+--                                   (EDeref (EVar (Ident "prev")) (Ident "next"))
+--                                   (Ident "elem"))
+--                            , Ass
+--                                (LhsPtr (Ident "prev") (Ident "next"))
+--                                (EDeref
+--                                   (EDeref (EVar (Ident "prev")) (Ident "next"))
+--                                   (Ident "next"))
+--                            ]))
+--                  , Return (EVar (Ident "r"))
+--                  ]))
+--        , ClassMethod
+--            (FunDef
+--               Void
+--               (Ident "insert")
+--               [Argument Int (Ident "ix"), Argument tyelem (Ident "x")]
+--               (Block
+--                  [ Decl
+--                      (nodePtrType tyelem)
+--                      [Init (Ident "xnode") (ENew (nodeType tyelem))]
+--                  , Ass
+--                      (LhsPtr (Ident "xnode") (Ident "elem"))
+--                      (EVar (Ident "x"))
+--                  , CondElse
+--                      (ERel (EVar (Ident "ix")) EQU (ELitInt 0))
+--                      (BStmt
+--                         (Block
+--                            [ Ass
+--                                (LhsPtr (Ident "xnode") (Ident "next"))
+--                                (EVar (Ident "first"))
+--                            , Ass
+--                                (LhsIdent (Ident "first"))
+--                                (EVar (Ident "xnode"))
+--                            ]))
+--                      (BStmt
+--                         (Block
+--                            [ Decl
+--                                (nodePtrType tyelem)
+--                                [ Init
+--                                    (Ident "p")
+--                                    (EMethodCall
+--                                       ESelf
+--                                       identPtrAt
+--                                       [ EAdd
+--                                           (EVar (Ident "ix"))
+--                                           Minus
+--                                           (ELitInt 1)
+--                                       ])
+--                                ]
+--                            , Ass
+--                                (LhsPtr (Ident "xnode") (Ident "next"))
+--                                (EDeref (EVar (Ident "p")) (Ident "next"))
+--                            , Ass
+--                                (LhsPtr (Ident "p") (Ident "next"))
+--                                (EVar (Ident "xnode"))
+--                            ]))
+--                  ]))
+--        , ClassMethod
+--            (FunDef
+--               Void
+--               appendIdent
+--               [Argument tyelem (Ident "d")]
+--               (Block
+--                  [ SExp
+--                      (EMethodCall
+--                         ESelf
+--                         (Ident "insert")
+--                         [ EMethodCall ESelf (Ident "length") []
+--                         , EVar (Ident "d")
+--                         ])
+--                  ]))
+--        , ClassMethod
+--            (FunDef
+--               Void
+--               (Ident "cons")
+--               [Argument tyelem (Ident "x")]
+--               (Block
+--                  [ SExp
+--                      (EMethodCall
+--                         ESelf
+--                         (Ident "insert")
+--                         [ELitInt 0, EVar (Ident "x")])
+--                  ]))
+--        , ClassMethod
+--            (FunDef
+--               tyelem
+--               popIdent
+--               []
+--               (Block [Return (EMethodCall ESelf (Ident "remove") [ELitInt 0])]))
+--        , ClassMethod
+--            (FunDef
+--               (CustomTy (listIdent tyelem))
+--               iteratorIdent
+--               []
+--               (Block
+--                  [ Decl
+--                      (CustomTy (listIdent tyelem))
+--                      [Init (Ident "l") (ENew (CustomTy (listIdent tyelem)))]
+--                  , SExp
+--                      (EMethodCall
+--                         (EVar (Ident "l"))
+--                         identSetPtr
+--                         [EMethodCall ESelf identGetPtr []])
+--                  , Return (EVar (Ident "l"))
+--                  ]))
+--        , ClassMethod
+--            (FunDef
+--               (nodePtrType tyelem)
+--               identPtrAt
+--               [Argument Int (Ident "ix")]
+--               (Block
+--                  [ Decl
+--                      (nodePtrType tyelem)
+--                      [Init (Ident "r") (EVar (Ident "first"))]
+--                  , While
+--                      (ERel (EVar (Ident "ix")) GTH (ELitInt 0))
+--                      (BStmt
+--                         (Block
+--                            [ Decr (Ident "ix")
+--                            , Ass
+--                                (LhsIdent (Ident "r"))
+--                                (EDeref (EVar (Ident "r")) (Ident "next"))
+--                            ]))
+--                  , Return (EVar (Ident "r"))
+--                  ]))
+--        , ClassMethod
+--            (FunDef
+--               Void
+--               (Ident "set")
+--               [Argument Int (Ident "ix"), Argument tyelem (Ident "x")]
+--               (Block
+--                  [ Decl
+--                      (nodePtrType tyelem)
+--                      [ Init
+--                          (Ident "p")
+--                          (EMethodCall ESelf identPtrAt [EVar (Ident "ix")])
+--                      ]
+--                  , Ass (LhsPtr (Ident "p") (Ident "elem")) (EVar (Ident "x"))
+--                  ]))
+--        , ClassMethod
+--            (FunDef
+--               tyelem
+--               (Ident "at")
+--               [Argument Int (Ident "ix")]
+--               (Block
+--                  [ Decl
+--                      (nodePtrType tyelem)
+--                      [ Init
+--                          (Ident "p")
+--                          (EMethodCall ESelf identPtrAt [EVar (Ident "ix")])
+--                      ]
+--                  , Return (EDeref (EVar (Ident "p")) (Ident "elem"))
+--                  ]))
+--        , ClassMethod
+--            (FunDef
+--               (nodePtrType tyelem)
+--               identGetPtr
+--               []
+--               (Block [Return (EVar (Ident "first"))]))
+--        , ClassMethod
+--            (FunDef
+--               Void
+--               identSetPtr
+--               [Argument (nodePtrType tyelem) (Ident "ptr")]
+--               (Block [Ass (LhsIdent (Ident "first")) (EVar (Ident "ptr"))]))
+--        , ClassMethod
+--            (FunDef
+--               Bool
+--               emptyIdent
+--               []
+--               (Block
+--                  [ Return
+--                      (ERel
+--                         (ELitInt 0)
+--                         EQU
+--                         (EMethodCall ESelf (Ident "length") []))
+--                  ]))
+--        , ClassMethod
+--            (FunDef
+--               Int
+--               (Ident "length")
+--               []
+--               (Block
+--                  [ Decl
+--                      (Pointer (CustomTy (templateNodeIdent tyelem)))
+--                      [Init (Ident "tmp") (EVar (Ident "first"))]
+--                  , Decl Int [Init (Ident "l") (ELitInt 0)]
+--                  , While
+--                      (ERel
+--                         (EVar (Ident "tmp"))
+--                         NE
+--                         (ENullPtr
+--                            (Pointer (CustomTy (templateNodeIdent tyelem)))))
+--                      (BStmt
+--                         (Block
+--                            [ Incr (Ident "l")
+--                            , Ass
+--                                (LhsIdent (Ident "tmp"))
+--                                (EDeref (EVar (Ident "tmp")) (Ident "next"))
+--                            ]))
+--                  , Return (EVar (Ident "l"))
+--                  ]))
+--        , ClassMethod
+--            (FunDef
+--               tyelem
+--               (Ident "head")
+--               []
+--               (Block [Return (EDeref (EVar (Ident "first")) (Ident "elem"))]))
+--        ]

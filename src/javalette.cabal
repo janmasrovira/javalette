@@ -18,8 +18,10 @@ library
   hs-source-dirs:      javalettelib
   exposed-modules:     Extra
                        Javalette.Builtin.List
+                       Javalette.Template
                        Javalette.CodeGenerator
                        Javalette.Common
+                       Javalette.Error
                        Javalette.Grammar.AbsJavalette
                        Javalette.Main
                        Javalette.TypeChecker

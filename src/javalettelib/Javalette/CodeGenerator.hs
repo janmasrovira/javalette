@@ -30,13 +30,13 @@ import qualified LLVM.IR                        as IR
 
 -- | The program must be already preprocessed and annotated.
 codeGen :: DefsTable -> CheckedProgram -> IR.Module
-codeGen defsTable@DefsTable{..} (Checked p@(Prog topdefs)) = execLS $ do
+codeGen defsTable@DefsTable{..} (Checked p@(Prog (noTemplateDefs -> topdefs))) = execLS $ do
   strTable <- defineStrings globalStrings
   (`runReaderT` glenv strTable) $ do
     declareExternals
     declareStructTypes
     genClassMethods
-    mapM_ genTopFunDef topdefs
+    mapM_ genTopIdentDef topdefs
   where
     declareStructTypes = sequence_ [ typedef val tys
                                     | (val, map fst -> tys) <- Map.assocs structTable ]
@@ -53,7 +53,7 @@ codeGen defsTable@DefsTable{..} (Checked p@(Prog topdefs)) = execLS $ do
         catDecls :: [DeclItem] -> [(IR.Type, String)]
         catDecls = concatMap catDecl
           where
-            catDecl (DeclItem (mapType -> ty) idens)
+            catDecl (DeclItem (mapType . noTemplate -> ty) idens)
               = [ (ty, i) | (Ident i) <- idens ]
     glenv :: Map String (IR.Type, IR.Value) -> GlobalEnv DefsTable
     glenv strTable = mkGEnv funTable strTable structTable defsTable
@@ -64,13 +64,13 @@ codeGen defsTable@DefsTable{..} (Checked p@(Prog topdefs)) = execLS $ do
             TopFunDef (FunDef (mapType -> t) (Ident fun) (map getArgType -> tys) _) ->
               Just (fun, (t, tys))
             _ -> Nothing
-        getArgType (Argument ty _) = mapType ty
+        getArgType (Argument ty _) = mapType (noTemplate ty)
     declareExternals = sequence_ [
       declare retty fun args | (fun, (retty, args)) <- externalSigs]
     genClassMethods = sequence_
-      [ genClassMethod cl md
+      [ genClassMethod cl (methodToFun md)
       | ClassDef (getClassName -> cl) items <- topdefs
-      , ClassMethod md <- items]
+      , md@ClassMethod{} <- items]
     globalStrings = collectStrings p
     importedFuns = Map.fromList [(fun, (retty, map fst args))
                                 | (fun, (retty, args)) <- externalSigs]
@@ -89,18 +89,14 @@ codeGen defsTable@DefsTable{..} (Checked p@(Prog topdefs)) = execLS $ do
       ]
       where args = map (second IR.LVar)
 
-getClassName :: ClassName -> Ident
-getClassName (Parent a _) = a
-getClassName (NoParent a) = a
-
 -- | Collects all string literals in a program. String literals can only appear
 -- in printString(str).
 collectStrings :: Program -> [String]
 collectStrings p = nubOrd [ s | EString s <- universeBi p]
 
-genTopFunDef :: (MonadReader (GlobalEnv DefsTable) m, MonadWriter [IR.TopDef] m)
-  => TopDef -> m ()
-genTopFunDef topdef =
+genTopIdentDef :: (MonadReader (GlobalEnv DefsTable) m, MonadWriter [IR.TopDef] m)
+  => IdentDef -> m ()
+genTopIdentDef topdef =
   case topdef of
     TopFunDef (FunDef (mapType -> t) (Ident fun) args (Block body)) -> do
       genv <- ask
@@ -115,7 +111,7 @@ genClassMethod classname (FunDef (mapType -> t) (Ident fun) explicitargs (Block 
   define t (qualify (unIdent classname) fun) rargs blocks
   where allArgs = thisArg : explicitargs
         thisArg = selfArgument
-        selfArgument = Argument (Pointer (CustomTy classname)) selfIdent
+        selfArgument = Argument (NoTemplate (Pointer (CustomTy classname))) selfIdent
 
 selfIdent :: Ident
 selfIdent = Ident "self"
@@ -131,7 +127,7 @@ genClassMethodArgsBody classname rett body args env = runCS $ (`runReaderT` env)
   bindFields hassuper thisval (IR.Declared $ structTypeValue classname)
   genStmts body
   when (rett == IR.VoidType) retVoid
-  let argtypes = map (\(Argument ty _) -> mapType ty) args
+  let argtypes = map (mapType . argType) args
   return $ zip argtypes argptrs
   where
     numArgs = length args
@@ -150,13 +146,13 @@ genFunArgsBody rett body args env = runCS $ (`runReaderT` env) $ do
   zipWithM_ declareArg args argptrs
   genStmts body
   when (rett == IR.VoidType) retVoid
-  let argtypes = map (\(Argument ty _) -> mapType ty) args
+  let argtypes = map (mapType . argType) args
   return $ zip argtypes argptrs
   where
     numArgs = length args
 
 declareArg :: MonadState CS m => Arg -> IR.Value -> m ()
-declareArg (Argument (mapType -> ty) (Ident var)) argval = do
+declareArg (Argument (mapType . noTemplate -> ty) (Ident var)) argval = do
   void $ declareVar ty var
   storeToVar var argval
 
@@ -195,8 +191,7 @@ genStmts (s:ss) = case s of
       (ty, val) <- loadVar var
       r <- add (one ty) val
       storeToVar var r
-    declareInitItem :: Type -> Item -> m ()
-    declareInitItem (mapType -> t) i = do
+    declareInitItem (mapType . noTemplate -> t) i = do
       case i of
         NoInit (Ident var) -> do
           void $ declareVar t var
@@ -279,8 +274,8 @@ genStmts (s:ss) = case s of
       ixVar <- Ident <$> internalVar "ix"
       lenVar <- Ident <$> internalVar "len"  -- not strictly needed by I prefer to have it.
 
-      genStmts [Decl (Array tvar) [Init arrVar earr]]
-      genStmts [Decl Int [Init lenVar (EField (EVar arrVar) (Ident "length")), NoInit ixVar]] -- ix initialized to 0 automatically.
+      genStmts [Decl (NoTemplate (Array tvar)) [Init arrVar earr]]
+      genStmts [Decl (NoTemplate Int) [Init lenVar (EField (EVar arrVar) (Ident "length")), NoInit ixVar]] -- ix initialized to 0 automatically.
 
       let cond = ERel (EVar ixVar) LTH (EVar lenVar)
           itbody = BStmt $ Block [
@@ -292,15 +287,15 @@ genStmts (s:ss) = case s of
 
 mapType :: Type -> IR.Type
 mapType ty = case ty of
-  Int               -> int64Type
-  Double            -> doubleType
-  Void              -> voidType
-  Bool              -> boolType
-  String            -> stringType
-  Array (go -> r)   -> arrayOfType r
-  Pointer (go -> t) -> IR.Pointer t
-  CustomTy ct       -> IR.Declared (structTypeValue ct)
-  List{}            -> error "sugar type"
+  Int                          -> int64Type
+  Double                       -> doubleType
+  Void                         -> voidType
+  Bool                         -> boolType
+  String                       -> stringType
+  Array (go . noTemplate -> r) -> arrayOfType r
+  Pointer (go -> t)            -> IR.Pointer t
+  CustomTy ct                  -> IR.Declared (structTypeValue ct)
+  List{}                       -> error "sugar type"
   where go = mapType
 
 stuctTypeName :: Ident -> Ident
@@ -387,7 +382,7 @@ genExp e = case e of
     geblock var (Block ss) = do
       withScope (genStmts ss)
       loadVar var
-    geblockdecl (mapType -> ty) var (Block ss) = withScope $ do
+    geblockdecl (mapType . noTemplate -> ty) var (Block ss) = withScope $ do
       void $ declareVar ty var
       initVarToZero ty var
       withScope (genStmts ss)
@@ -399,7 +394,7 @@ genExp e = case e of
       "length" -> genExp a >>= loadArrayLen
       _        -> error "unrecognized field"
     gnullptr jt = return $ nullptr (mapType jt)
-    gnew (mapType -> ty) =
+    gnew (mapType . noTemplate -> ty) =
       case ty of
         IR.Declared tyref -> allocateStruct tyref
         _                 -> error $ "enew wrong type: " ++ show ty
@@ -487,7 +482,7 @@ genExp e = case e of
         | retty == voidType -> error "void expression"
         | otherwise         -> call retty fun rargs
     -- | Returns a pointer to an allocated array in the heap
-    garrini (mapType -> basetype) edims = do
+    garrini (mapType . noTemplate -> basetype) edims = do
       dims <- mapM genExp edims
       allocateArray (arrayOfBaseType basetype (length dims)) dims
     garrix a (map unArrayIx -> eixs) = do

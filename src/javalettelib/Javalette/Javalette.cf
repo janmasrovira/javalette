@@ -1,4 +1,4 @@
--- programs ------------------------------------------------
+-- programs -----------------------------------------------
 
 entrypoints Program ;
 
@@ -6,21 +6,27 @@ Prog.   Program ::= [TopDef] ;
 
 FunDef.    FnDef ::= Type Ident "(" [Arg] ")" Blk ;
 
-TopFunDef. TopDef ::= FnDef ;
+TemplateDef. TopDef ::= "template" "<" [Ident] ">" IdentDef ;
 
-StructDef. TopDef ::= "struct" Ident "{" [DeclItem] "}" ";" ;
+NoTemplateDef. TopDef ::= IdentDef;
 
-TypeDef.   TopDef ::= "typedef" "struct" Ident "*" Ident ";" ;
+TopFunDef. IdentDef ::= FnDef ;
 
-ClassDef.  TopDef ::= "class" ClassName "{" [ClassItem] "}" ;
+StructDef. IdentDef ::= "struct" Ident "{" [DeclItem] "}" ";" ;
+
+TypeDef.   IdentDef ::= "typedef" "struct" Ident "*" Ident ";" ;
+
+ClassDef.  IdentDef ::= "class" ClassName "{" [ClassItem] "}" ;
+
+
 
 separator nonempty TopDef "" ;
 
-Argument.  Arg ::= Type Ident ;
+Argument.  Arg ::= TypeTemplate Ident ;
 
 separator  Arg "," ;
 
-DeclItem. DeclItem ::= Type [Ident] ";" ;
+DeclItem. DeclItem ::= TypeTemplate [Ident] ";" ;
 
 separator DeclItem "" ;
 
@@ -32,12 +38,23 @@ Parent.   ClassName ::= Ident "extends" Ident ;
 
 NoParent. ClassName ::= Ident ;
 
+ClassField.      ClassItem ::= Type [Ident] ";" ;
 
-ClassField. ClassItem ::= DeclItem ;
+ClassFieldT.    ClassItem ::= Ident "<" [Type]">" [Ident] ";" ;
 
 ClassMethod. ClassItem ::= FnDef ;
 
+--ClassMethod.        ClassItem ::= FnDef ;
+
 separator ClassItem "" ;
+
+-- Templates -----------------------------------------------
+
+NoTemplate. TypeTemplate ::= Type ;
+
+Template.   TypeTemplate ::= Ident "<" [Type] ">" ;
+
+separator Type "," ;
 
 -- statements ----------------------------------------------
 
@@ -49,7 +66,7 @@ Empty.     Stmt ::= ";" ;
 
 BStmt.     Stmt ::= Blk ;
 
-Decl.      Stmt ::= Type [Item] ";" ;
+Decl.      Stmt ::= TypeTemplate [Item] ";" ;
 
 NoInit.    Item ::= Ident ;
 
@@ -75,7 +92,7 @@ While.     Stmt ::= "while" "(" Expr ")" Stmt ;
 
 SExp.      Stmt ::= Expr  ";" ;
 
-SIter.     Stmt ::= "for" "(" Type Ident ":" Expr ")" Stmt ;
+SIter.     Stmt ::= "for" "(" TypeTemplate Ident ":" Expr ")" Stmt ;
 
 -- LHS -----------------------------------------------------
 
@@ -99,24 +116,24 @@ Void.     Type ::= "void" ;
 
 String.   Type ::= "string" ;
 
-Array.    Type ::= Type "[]" ;
+Array.    Type ::= TypeTemplate "[]" ;
 
 internal
 Pointer.  Type ::= Type ;
 
-List.     Type ::= "jlist" "<" Type ">" ;
+List.     Type ::= "jlist" "<" TypeTemplate ">" ;
 
 CustomTy. Type ::= Ident ;
 
 -- Expressions ---------------------------------------------
 
-EBlockDecl.  Expr7     ::= "with" Type Ident Blk ;
+EBlockDecl.  Expr7     ::= "with" TypeTemplate Ident Blk ;
 
 EBlock.      Expr7     ::= "with" Ident Blk ;
 
-EListCompr.  Expr7     ::= "[" Type ":" Expr "|" [ListComprStmt] "]" ;
+EListCompr.  Expr7     ::= "[" TypeTemplate ":" Expr "|" [ListComprStmt] "]" ;
 
-EListLit.    Expr7     ::= "<" Type ">" "[" [Expr] "]" ;
+EListLit.    Expr7     ::= "<" TypeTemplate ">" "[" [Expr] "]" ;
 
 EEnum.       Expr7     ::= "[" Expr ".." Expr "]" ;
 
@@ -130,7 +147,7 @@ ELitTrue.    Expr7     ::= "true" ;
 
 ELitFalse.   Expr7     ::= "false" ;
 
-ENew.        Expr7     ::= "new" Type ;
+ENew.        Expr7     ::= "new" TypeTemplate ;
 
 ENullPtr.    Expr7     ::= "(" Type ")null" ;
 
@@ -148,7 +165,7 @@ EMethodCall. Expr7 ::= Expr7 "." Ident "(" [Expr] ")" ;
 
 EArrIx.      Expr7     ::= Expr7 [ArrayIx] ;
 
-EArrInit.    Expr7     ::= "new" Type [ArrayIx] ;
+EArrInit.    Expr7     ::= "new" TypeTemplate [ArrayIx] ;
 
 EDeref.      Expr6     ::= Expr6 "->" Ident ;
 
@@ -178,11 +195,11 @@ separator  Expr "," ;
 
 -- list comprehensions -------------------------------------
 
-LGenerator. ListComprStmt ::= Type Ident "<-" Expr ;
+LGenerator. ListComprStmt ::= TypeTemplate Ident "<-" Expr ;
 
 LGuard.     ListComprStmt ::= "if" Expr ;
 
-LDecl.      ListComprStmt ::= Type Ident "=" Expr ;
+LDecl.      ListComprStmt ::= TypeTemplate Ident "=" Expr ;
 
 
 separator ListComprStmt "," ;
