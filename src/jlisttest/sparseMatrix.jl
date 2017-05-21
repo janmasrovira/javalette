@@ -1,4 +1,3 @@
-typedef struct pair_ * pair;
 template <A, B> class Pair {
   A fst;
   B snd;
@@ -33,7 +32,7 @@ void printPair(Pair<int,int> p) {
   printString_(")");
 }
 
-(List<Pair<int,int>>[]) sparseArray(int[][] a) {
+List:<Pair<int,int>>[] sparseArray(int[][] a) {
   List<Pair<int,int>>[] s = new List<Pair<int,int>>[a.length];
   int i = 0;
   while (i < a.length) {
@@ -42,8 +41,8 @@ void printPair(Pair<int,int> p) {
     while (j >= 0) {
       if (a[i][j] != 0) {
         Pair<int,int> p = new Pair<int,int>;
-        p->fst = j;
-        p->snd = a[i][j];
+        p.setFst(j);
+        p.setSnd(a[i][j]);
         List<Pair<int,int>> si = s[i];
         si.cons(p);
       }

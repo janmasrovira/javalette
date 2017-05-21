@@ -75,7 +75,7 @@ desugarLists = transformBi subs
 --       | otherwise = Nothing
 
 listType :: TypeTemplate -> TypeTemplate
-listType tyelem = Template listIdent [tyelem]
+listType tyelem = Template listIdent [tyelem] []
 
 listIdent :: Ident
 listIdent = Ident "List"
@@ -114,12 +114,12 @@ templateNodeClassDef =
        [ ClassField (CustomTy (Ident "T")) [Ident "elem"]
        , ClassFieldTemplate
            nodeIdent
-           [NoTemplate (CustomTy (Ident "T"))]
+           [NoTemplate (CustomTy (Ident "T"))] []
            [Ident "next"]
        , ClassMethod
            (FunDefTemplate
               nodeIdent
-              [NoTemplate (CustomTy (Ident "T"))]
+              [NoTemplate (CustomTy (Ident "T"))] []
               (Ident "getNext")
               []
               (Block [Return (EVar (Ident "next"))]))
@@ -128,7 +128,7 @@ templateNodeClassDef =
               Void
               (Ident "setNext")
               [ Argument
-                  (Template nodeIdent [NoTemplate (CustomTy (Ident "T"))])
+                  (Template nodeIdent [NoTemplate (CustomTy (Ident "T"))] [])
                   (Ident "l")
               ]
               (Block [Ass (LhsIdent (Ident "next")) (EVar (Ident "l"))]))
@@ -152,17 +152,17 @@ templateStaticEnumDef =
     (TopFunDef
        (FunDefTemplate
           listIdent
-          [NoTemplate Int]
+          [NoTemplate Int] []
           staticEnumIdent
           [ Argument (NoTemplate Int) (Ident "a")
           , Argument (NoTemplate Int) (Ident "b")
           ]
           (Block
              [ Decl
-                 (Template listIdent [NoTemplate Int])
+                 (Template listIdent [NoTemplate Int] [])
                  [ Init
                      (Ident "l")
-                     (ENew (Template listIdent [NoTemplate Int]))
+                     (ENew (Template listIdent [NoTemplate Int] []))
                  ]
              , While
                  (ERel (EVar (Ident "a")) LE (EVar (Ident "b")))
@@ -184,10 +184,11 @@ templateListClassDef =
   TemplateDef
     [Ident "T"]
     (ClassDef
-       (NoParent (Ident "List"))
+       (NoParent listIdent)
        [ ClassFieldTemplate
            (Ident "Node")
            [NoTemplate (CustomTy (Ident "T"))]
+           []
            [Ident "first"]
        , ClassMethod
            (FunDef
@@ -203,6 +204,7 @@ templateListClassDef =
            (FunDefTemplate
               (Ident "Node")
               [NoTemplate (CustomTy (Ident "T"))]
+              []
               (Ident "getPtr")
               []
               (Block [Return (EVar (Ident "first"))]))
@@ -210,13 +212,15 @@ templateListClassDef =
            (FunDefTemplate
               (Ident "Node")
               [NoTemplate (CustomTy (Ident "T"))]
+              []
               (Ident "ptrAt")
               [Argument (NoTemplate Int) (Ident "ix")]
               (Block
                  [ Decl
                      (Template
                         (Ident "Node")
-                        [NoTemplate (CustomTy (Ident "T"))])
+                        [NoTemplate (CustomTy (Ident "T"))]
+                        [])
                      [Init (Ident "r") (EVar (Ident "first"))]
                  , While
                      (ERel (EVar (Ident "ix")) GTH (ELitInt 0))
@@ -237,7 +241,10 @@ templateListClassDef =
               Void
               (Ident "concat")
               [ Argument
-                  (Template (Ident "List") [NoTemplate (CustomTy (Ident "T"))])
+                  (Template
+                     listIdent
+                     [NoTemplate (CustomTy (Ident "T"))]
+                     [])
                   (Ident "l")
               ]
               (Block
@@ -256,7 +263,8 @@ templateListClassDef =
                  , Decl
                      (Template
                         (Ident "Node")
-                        [NoTemplate (CustomTy (Ident "T"))])
+                        [NoTemplate (CustomTy (Ident "T"))]
+                        [])
                      [ Init
                          (Ident "last")
                          (EMethodCall
@@ -285,7 +293,8 @@ templateListClassDef =
                  [ Decl
                      (Template
                         (Ident "Node")
-                        [NoTemplate (CustomTy (Ident "T"))])
+                        [NoTemplate (CustomTy (Ident "T"))]
+                        [])
                      [ Init
                          (Ident "p")
                          (EMethodCall ESelf (Ident "ptrAt") [EVar (Ident "ix")])
@@ -305,7 +314,8 @@ templateListClassDef =
                  [ Decl
                      (Template
                         (Ident "Node")
-                        [NoTemplate (CustomTy (Ident "T"))])
+                        [NoTemplate (CustomTy (Ident "T"))]
+                        [])
                      [ Init
                          (Ident "p")
                          (EMethodCall ESelf (Ident "ptrAt") [EVar (Ident "ix")])
@@ -321,7 +331,8 @@ templateListClassDef =
                  [ Decl
                      (Template
                         (Ident "Node")
-                        [NoTemplate (CustomTy (Ident "T"))])
+                        [NoTemplate (CustomTy (Ident "T"))]
+                        [])
                      [Init (Ident "tmp") (EVar (Ident "first"))]
                  , Decl (NoTemplate Int) [Init (Ident "l") (ELitInt 0)]
                  , While
@@ -331,7 +342,8 @@ templateListClassDef =
                         (ENullPtr
                            (Template
                               (Ident "Node")
-                              [NoTemplate (CustomTy (Ident "T"))])))
+                              [NoTemplate (CustomTy (Ident "T"))]
+                              [])))
                      (BStmt
                         (Block
                            [ Incr (Ident "l")
@@ -385,7 +397,8 @@ templateListClassDef =
                            [ Decl
                                (Template
                                   (Ident "Node")
-                                  [NoTemplate (CustomTy (Ident "T"))])
+                                  [NoTemplate (CustomTy (Ident "T"))]
+                                  [])
                                [ Init
                                    (Ident "prev")
                                    (EMethodCall
@@ -432,13 +445,15 @@ templateListClassDef =
                  [ Decl
                      (Template
                         (Ident "Node")
-                        [NoTemplate (CustomTy (Ident "T"))])
+                        [NoTemplate (CustomTy (Ident "T"))]
+                        [])
                      [ Init
                          (Ident "xnode")
                          (ENew
                             (Template
                                (Ident "Node")
-                               [NoTemplate (CustomTy (Ident "T"))]))
+                               [NoTemplate (CustomTy (Ident "T"))]
+                               []))
                      ]
                  , SExp
                      (EMethodCall
@@ -463,7 +478,8 @@ templateListClassDef =
                            [ Decl
                                (Template
                                   (Ident "Node")
-                                  [NoTemplate (CustomTy (Ident "T"))])
+                                  [NoTemplate (CustomTy (Ident "T"))]
+                                  [])
                                [ Init
                                    (Ident "p")
                                    (EMethodCall
@@ -534,21 +550,24 @@ templateListClassDef =
                  ]))
        , ClassMethod
            (FunDefTemplate
-              (Ident "List")
+              listIdent
               [NoTemplate (CustomTy (Ident "T"))]
+              []
               (Ident "shallowCopy")
               []
               (Block
                  [ Decl
                      (Template
-                        (Ident "List")
-                        [NoTemplate (CustomTy (Ident "T"))])
+                        listIdent
+                        [NoTemplate (CustomTy (Ident "T"))]
+                        [])
                      [ Init
                          (Ident "c")
                          (ENew
                             (Template
-                               (Ident "List")
-                               [NoTemplate (CustomTy (Ident "T"))]))
+                               listIdent
+                               [NoTemplate (CustomTy (Ident "T"))]
+                               []))
                      ]
                  , Decl
                      (NoTemplate (Array (NoTemplate (CustomTy (Ident "T")))))
@@ -586,8 +605,9 @@ templateListClassDef =
               (Block
                  [ Decl
                      (Template
-                        (Ident "List")
-                        [NoTemplate (CustomTy (Ident "T"))])
+                        listIdent
+                        [NoTemplate (CustomTy (Ident "T"))]
+                        [])
                      [ Init
                          (Ident "it")
                          (EMethodCall ESelf (Ident "iterator") [])
@@ -617,21 +637,24 @@ templateListClassDef =
                  ]))
        , ClassMethod
            (FunDefTemplate
-              (Ident "List")
+              listIdent
               [NoTemplate (CustomTy (Ident "T"))]
+              []
               (Ident "iterator")
               []
               (Block
                  [ Decl
                      (Template
-                        (Ident "List")
-                        [NoTemplate (CustomTy (Ident "T"))])
+                        listIdent
+                        [NoTemplate (CustomTy (Ident "T"))]
+                        [])
                      [ Init
                          (Ident "l")
                          (ENew
                             (Template
-                               (Ident "List")
-                               [NoTemplate (CustomTy (Ident "T"))]))
+                               listIdent
+                               [NoTemplate (CustomTy (Ident "T"))]
+                               []))
                      ]
                  , SExp
                      (EMethodCall
@@ -645,7 +668,10 @@ templateListClassDef =
               Void
               (Ident "setPtr")
               [ Argument
-                  (Template (Ident "Node") [NoTemplate (CustomTy (Ident "T"))])
+                  (Template
+                     (Ident "Node")
+                     [NoTemplate (CustomTy (Ident "T"))]
+                     [])
                   (Ident "ptr")
               ]
               (Block [Ass (LhsIdent (Ident "first")) (EVar (Ident "ptr"))]))

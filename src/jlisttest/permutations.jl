@@ -8,28 +8,30 @@ void printIntList(List<int> l) {
   printString("]");
 }
 
-List:<List<int>> concatLists(List<List<List<int>>> ls) {
-  List<List<int>> r = <List<int>>[ ];
-  List<List<List<int>>> it = ls.iterator();
+template<T>
+List:<T> concatLists(List<List<T>> ls) {
+  List<T> r = <T>[ ];
+  List<List<T>> it = ls.iterator();
   while (!it.empty()) r.concat(it.pop());
   return r;
 }
 
-List:<List<int>> permutations(List<int> l) {
-  if (l.empty()) return <List<int>> [l];
-  return concatLists ([ List<List<int>> : pc |
+template <T>
+List:<List<T>> permutations(List<T> l) {
+  if (l.empty()) return <List<T>> [l];
+  return concatLists:<List<int>> ([ List<List<T>> : pc |
            int i <- [0..l.length() - 1]
-           , List<int> c = l.shallowCopy()
-           , int x = c.remove(i)
-           , List<List<int>> pc = [ List<int> :
+           , List<T> c = l.shallowCopy()
+           , T x = c.remove(i)
+           , List<List<T>> pc = [ List<int> :
                                       with pci { pci.cons(x);  }
-                                      | List<int> pci <- permutations(c) ]
+                                  | List<T> pci <- permutations:<T>(c) ]
            ]);
 }
 
 int main() {
   int n = 4;
-  for (List<int> p : permutations([1..n]).toArray())
+  for (List<int> p : permutations:<int>([1..n]).toArray())
     printIntList(p);
   return 0;
 }

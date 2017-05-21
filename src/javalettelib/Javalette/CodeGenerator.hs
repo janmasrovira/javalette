@@ -300,7 +300,6 @@ mapType ty = case ty of
 
 stuctTypeName :: Ident -> Ident
 stuctTypeName (Ident i) = Ident i
--- stuctTypeName (Ident i) = Ident ("struct." ++ i)
 
 structTypeValue :: Ident -> IR.Value
 structTypeValue = IR.LVar . unIdent . stuctTypeName

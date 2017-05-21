@@ -33,7 +33,7 @@ void printPair(Pair<int,int> p) {
 }
 
 template <A, B>
-Pair<A, B>[] cartesianProd(A[] as, B[] bs) {
+Pair:<A, B>[] cartesianProd(A[] as, B[] bs) {
   Pair<A, B>[] res = new Pair<A, B>[as.length * bs.length];
   int i = 0;
   for (A a : as) {

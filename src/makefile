@@ -1,11 +1,12 @@
 package-flags=--package temporary --package process --package filepath --package directory
-rootDir=.
+makeDir=.
 projRootDir=..
-srcDir=$(rootDir)/javalettelib
+srcDir=$(makeDir)/javalettelib
 libDir=$(projRootDir)/lib
 docDir=$(projRootDir)/doc
 jvlDir=$(srcDir)/Javalette
 gramDir=$(jvlDir)/Grammar
+jlisttest=$(makeDir)/jlisttest
 testerDir=$(projRootDir)/tester
 handinDir=$(projRootDir)/handin
 handinContents=src doc lib
@@ -18,7 +19,7 @@ resolver=lts-8.8 # used for target 'test'
 
 all: $(jlc) $(libDir)/runtime.bc $(docDir)/javalette.pdf
 
-$(jlc): $(gramDir)/ParJavalette.hs $(gramDir)/LexJavalette.hs $(hsFiles) $(rootDir)/javalette.cabal
+$(jlc): $(gramDir)/ParJavalette.hs $(gramDir)/LexJavalette.hs $(hsFiles) $(makeDir)/javalette.cabal
 	stack install --local-bin-path=$(projRootDir)
 
 $(gramDir)/ParJavalette.y $(gramDir)/LexJavalette.x: $(jvlDir)/Javalette.cf
@@ -51,7 +52,7 @@ test1: $(jlc) $(libDir)/runtime.bc
 
 .PHONY: clean
 clean:
-	rm -rf $(jlc) $(gramDir) $(projRootDir)/graderTestSuite $(handinDir) $(libDir)/runtime.bc $(libDir)/runtime.ll $(rootDir)/happy-info.txt
+	rm -rf $(jlc) $(gramDir) $(projRootDir)/graderTestSuite $(handinDir) $(libDir)/runtime.bc $(libDir)/runtime.ll $(makeDir)/happy-info.txt
 
 .PHONY: pack
 pack:

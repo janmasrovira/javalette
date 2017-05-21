@@ -6,7 +6,7 @@ Prog.   Program ::= [TopDef] ;
 
 FunDef.    FnDef ::= Type Ident "(" [Arg] ")" Blk ;
 
-FunDefTemplate. FnDef ::= Ident ":<" [TypeTemplate] ">" Ident "(" [Arg] ")" Blk ;
+FunDefTemplate. FnDef ::= Ident ":<" [TypeTemplate] ">" [ArrayToken] Ident "(" [Arg] ")" Blk ;
 
 TemplateDef. TopDef ::= "template" "<" [Ident] ">" IdentDef ;
 
@@ -42,7 +42,7 @@ NoParent. ClassName ::= Ident ;
 
 ClassField.      ClassItem ::= Type [Ident] ";" ;
 
-ClassFieldTemplate.    ClassItem ::= Ident "<" [TypeTemplate]">" [Ident] ";" ;
+ClassFieldTemplate.    ClassItem ::= Ident "<" [TypeTemplate]">" [ArrayToken] [Ident] ";" ;
 
 ClassMethod. ClassItem ::= FnDef ;
 
@@ -52,9 +52,13 @@ separator ClassItem "" ;
 
 NoTemplate. TypeTemplate ::= Type ;
 
-Template.   TypeTemplate ::= Ident "<" [TypeTemplate] ">" ;
+Template.   TypeTemplate ::= Ident "<" [TypeTemplate] ">" [ArrayToken] ;
+
+ArrTok.  ArrayToken ::= "[]" ;
 
 separator nonempty TypeTemplate "," ;
+
+separator ArrayToken "" ;
 
 -- statements ----------------------------------------------
 

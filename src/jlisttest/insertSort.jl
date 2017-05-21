@@ -9,11 +9,13 @@ void printDoubleList(List<double> l) {
 }
 
 
-void insertsort(List<double> l) {
+// T \in {int, double}
+template<T>
+void insertsort(List<T> l) {
   int s = 1;
   while (s < l.length()) {
-    double x = l.remove(s);
-    List<double> it = l.iterator();
+    T x = l.remove(s);
+    List<T> it = l.iterator();
     int t = 0;
     while (t < s && it.pop() < x) t++;
     l.insert(t, x);
@@ -23,7 +25,7 @@ void insertsort(List<double> l) {
 
 int main() {
   List<double> lst = <double>[2.4, 3.0, 0.1, 7.5, 5.9, 5.2, 9.7, 4.3];
-  insertsort(lst);
+ insertsort:<double>(lst);
   printDoubleList(lst);
   return 0;
 }

@@ -7,6 +7,7 @@ module Javalette.Common where
 
 import           Control.Monad.Except
 import           Data.Generics.Uniplate.Data
+import           Data.List
 import           Data.Map                       (Map)
 import qualified Data.Map                       as Map
 import           Data.Maybe
@@ -72,7 +73,7 @@ unPointerType (Pointer t) = Just t
 unPointerType _           = Nothing
 
 unTypeTemplate :: TypeTemplate -> (Type, Maybe [TypeTemplate])
-unTypeTemplate (Template n ts) = (CustomTy n, Just ts)
+unTypeTemplate (Template n ts (length -> dims)) = (iteratek dims (Array . NoTemplate) (CustomTy n), Just ts)
 unTypeTemplate (NoTemplate t)  = (t, Nothing)
 
 -- | Supposed to be used after template expansion.
@@ -105,9 +106,14 @@ funToMethod = ClassMethod
 typeToIdent :: TypeTemplate -> Ident
 typeToIdent = Ident . typeToIdentStr
 
+arrayToks :: Ident -> [ArrayToken] -> Type
+arrayToks i (length -> dims) = iteratek dims (Array . NoTemplate) (CustomTy i)
+
 typeToIdentStr :: TypeTemplate -> String
 typeToIdentStr tt = case tt of
-  Template (Ident i) ts -> i ++ llvmparens (commaSep (map typeToIdentStr ts))
+  Template (Ident i) ts (length -> dims) ->
+    iteratek dims ("array." ++) $
+    i ++ llvmparens (llvmCommaSep (map typeToIdentStr ts))
   NoTemplate ty -> case ty of
     Int                -> "int"
     Double             -> "double"
@@ -116,7 +122,8 @@ typeToIdentStr tt = case tt of
     Array t            -> "array." ++ typeToIdentStr t
     Pointer t          -> parens (typeToIdentStr (NoTemplate t)) ++ "*";
     _                  -> error "typetoident"
-  where llvmparens str = "$" ++ str ++ "_" --TODO: find better characters
+  where llvmparens str = "$." ++ str ++ ".$"
+        llvmCommaSep = intercalate ".."
 
 getClassName :: ClassName -> Ident
 getClassName (Parent a _) = a
@@ -247,7 +254,7 @@ buildDefMap (Prog ds) = foldr addTop mempty ds
             iden = case def of
               TypeDef _real alias                          -> alias
               TopFunDef (FunDef _ fun _ _)                 -> fun
-              TopFunDef (FunDefTemplate ty tyvars fun _ _) -> fun
+              TopFunDef (FunDefTemplate ty tyvars arr fun _ _) -> fun
               StructDef struct _                           -> struct
               ClassDef cl _                                -> getClassName cl
 

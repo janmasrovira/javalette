@@ -69,20 +69,20 @@ subTypeVars (TemplateDef vars def) tys =
         | FunDef (CustomTy tyvar) fun args b <- f
         , Just (unConcrete -> ty) <- Map.lookup tyvar varAssigs = case ty of
             NoTemplate ty -> FunDef ty fun args b
-            Template i tys -> FunDefTemplate i tys fun args b
+            Template i tys arr -> FunDefTemplate i tys arr fun args b
         | otherwise = f
       subsClassField :: ClassItem -> ClassItem
       subsClassField t
         | ClassField (CustomTy tyvar) fs <- t
         , Just (unConcrete -> ty) <- Map.lookup tyvar varAssigs = case ty of
             NoTemplate ty -> ClassField ty fs
-            Template i tvars -> ClassFieldTemplate i tvars fs
+            Template i tvars arr -> ClassFieldTemplate i tvars arr fs
         | otherwise = t
   in NoTemplateDef $ case allSubs def of
     TopFunDef (FunDef ret fun args b) ->
       TopFunDef (FunDef ret (qualifyIdent fun tys) args b)
-    TopFunDef (FunDefTemplate ret tyvars fun args b) ->
-      TopFunDef (FunDefTemplate ret tyvars (qualifyIdent fun tys) args b)
+    TopFunDef (FunDefTemplate ret tyvars arr fun args b) ->
+      TopFunDef (FunDefTemplate ret tyvars arr (qualifyIdent fun tys) args b)
     ClassDef (NoParent i) defs ->
       ClassDef (NoParent (qualifyIdent i tys)) defs
     ClassDef{} -> error "template subclasses are not supported"
@@ -123,8 +123,8 @@ subTemplatesByIdents known def =
   let
     subsTempl :: TypeTemplate -> TypeTemplate
     subsTempl t
-      | Template i ts <- t =
-          NoTemplate (CustomTy (qualifyIdent i (conc ts)))
+      | Template i ts arr <- t =
+          NoTemplate (arrayToks (qualifyIdent i (conc ts)) arr)
       | NoTemplate ty <- t = NoTemplate $ descendBi subsTempl ty
       | otherwise = t
     subsAppTempl :: Expr -> Expr
@@ -133,21 +133,21 @@ subTemplatesByIdents known def =
       | otherwise = e
     subsFnRetTempl :: FnDef -> FnDef
     subsFnRetTempl f
-      | FunDefTemplate ret tyvars fun args b <- f =
-          FunDef (CustomTy (qualifyIdent ret (map (mkConcrete known) tyvars))) fun args b
+      | FunDefTemplate ret tyvars arr fun args b <- f =
+          FunDef (arrayToks (qualifyIdent ret (map (mkConcrete known) tyvars)) arr) fun args b
       | otherwise = f
     subsFieldTemplate :: ClassItem -> ClassItem
     subsFieldTemplate f
-      | ClassFieldTemplate iden tys fs <- f =
-          ClassField (CustomTy (qualifyIdent iden (map (mkConcrete known) tys))) fs
+      | ClassFieldTemplate iden tyvars arr fs <- f =
+          ClassField (arrayToks (qualifyIdent iden (map (mkConcrete known) tyvars)) arr) fs
       | otherwise = f
     conc = map (mkConcrete known)
     -- transFun :: Biplate from to => (to -> to) -> from -> from
     -- transFun = transformBi
   in descendBi subsTempl
-     (descendBi subsAppTempl
-      (descendBi subsFieldTemplate
-       (descendBi subsFnRetTempl def)))
+     (transformBi subsAppTempl
+      (transformBi subsFieldTemplate
+       (transformBi subsFnRetTempl def)))
 
 
 qualifyIdent :: Ident -> [ConcreteType] -> Ident
@@ -162,14 +162,14 @@ buildTEnv p =
     _templateDeps = buildTemplateDeps p
     _tdefsTable = buildDefMap p
 
- 
+
 -- Map fun/class/struct (Map fun/class/struct (Set [Type]))
 buildTemplateDeps :: Program -> Map Ident (Map Ident (Set [TypeTemplate]))
 buildTemplateDeps p = foldr addInstance mempty . findTemplates <$> buildDefMap p
   where
-    findTemplates x = [ (custy, tys) | Template custy tys <- universeBi x ] ++
+    findTemplates x = [ (custy, tys) | Template custy tys _ <- universeBi x ] ++
                       [ (fun, tys) | EAppTemplate fun tys _ <- universeBi x ] ++
-                      [ (custy, tys) | ClassFieldTemplate custy tys _ <- universeBi x ]
+                      [ (custy, tys) | ClassFieldTemplate custy tys arr _ <- universeBi x ]
     addInstance (i, tys) = Map.insertWith Set.union i (Set.singleton tys)
 
 templateTypeVars :: (MonadError Error m, MonadReader TEnv m) => Ident -> m [Ident]
