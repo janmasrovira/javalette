@@ -23,3 +23,5 @@ doc/javalette.tex
 doc/javalette.org
 doc/_minted*
 src/happy-info.txt
+doc/*.tex
+src/template
