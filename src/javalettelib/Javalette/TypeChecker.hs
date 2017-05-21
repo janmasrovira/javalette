@@ -23,6 +23,9 @@ import           Javalette.Common
 import           Javalette.Error
 import           Javalette.Grammar.AbsJavalette
 import           Javalette.Template
+import           Javalette.Template
+
+import           Debug.Trace
 
 type VarTable = [Map Ident Type]
 type VarLookup = Ident -> Maybe Type
@@ -89,8 +92,10 @@ varLookup = do
 checkProgram :: MonadError Error m => Program -> m (DefsTable, CheckedProgram)
 checkProgram p0 = do
   p1@(Prog ds) <-
-    exceptCatch errGeneric . subsObjTypesToPointersProg
-    >=> exceptCatch errGeneric . substAliasProg
+    return
+    >=> expandTemplates
+    >=> substAliasProg
+    >=> subsObjTypesToPointersProg
     >=> return . builtinListsTransform
     $ p0
   ft1 <- buildDefsTable p1
@@ -146,7 +151,7 @@ checkFunDef' inivars (FunDef ret fun args (Block s)) = do
   return  (FunDef ret fun args (Block cs))
     where
       addArg (Argument (noTemplate -> t) var) = addVar_mtd t var
-
+checkFunDef' _ _ = error "template fun"
 
 -- | Checks that a sequence of statements are type-correct.
 checkStmts :: (MonadState VarTable m, MonadReader MethodBodyCtx m, MonadError Error m)
@@ -161,8 +166,7 @@ checkClassDef (ClassDef nm items) = do
         (_fields <$> Map.lookup name (_classTable defs))
       chkItem :: ClassItem -> m ClassItem
       chkItem ci = case ci of
-        -- ClassMethod m -> ClassMethod <$> runReaderT (checkFunDef' fields m) ctx
-        m@ClassMethod{} -> (funToMethod) <$> runReaderT (checkFunDef' fields (methodToFun m)) ctx
+        m@ClassMethod{} -> funToMethod <$> runReaderT (checkFunDef' fields (methodToFun m)) ctx
         _ -> return ci
   chkitems <- mapM chkItem items
   return (ClassDef nm chkitems)
@@ -253,7 +257,7 @@ checkStmt = go
           withNewLevel $ do
             addVar_mtd (noTemplate t) var
             cs1 <- go s1
-            return $ SIter t var arr cs1
+            return $ SIter t var carr cs1
       where
         getExprEnv = do
           vl <- varLookup
@@ -422,6 +426,7 @@ inferExpr_ e' = case e' of
     css <- withNewLevel (runReaderT (checkStmts ss) bodyctx )
     return (TypedExpr (noTemplate ty, EBlockDecl ty var (Block css)))
   EBlock var b -> geblock var b
+  EAppTemplate{} -> error "template app"
   EListLit{} -> error $ "sugar node" ++ show e'
   EEnum{} -> error "sugar node"
   EListCompr{} -> error "sugar node"

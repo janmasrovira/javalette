@@ -1,8 +1,13 @@
-{-# LANGUAGE FlexibleContexts #-}
+{-# LANGUAGE FlexibleContexts    #-}
+{-# LANGUAGE RecordWildCards     #-}
+{-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE TupleSections       #-}
+{-# LANGUAGE ViewPatterns        #-}
 module Javalette.Template (expandTemplates) where
 
 
 import           Control.Monad.Except
+import Data.List
 import           Control.Monad.Extra
 import           Control.Monad.Reader
 import           Control.Monad.State
@@ -16,80 +21,159 @@ import           Extra
 import           Javalette.Common
 import           Javalette.Error
 import           Javalette.Grammar.AbsJavalette
+import           Safe.Exact
 
 
 data TEnv = TEnv {
-  _defsTable :: DefsTable
-  , _tdefsTable :: Map Ident TopDef
-  , _templateDeps :: Map Ident (Map Ident (Set [Type]))
+  _tdefsTable   :: Map Ident TopDef
+  , _templateDeps :: Map Ident (Map Ident (Set [TypeTemplate]))
   }
 
-newtype KnownType = Known { unKnow :: Type }
+-- | A concrete type is guaranteed to not have template type variables in it.
+newtype ConcreteType = Concrete { unConcrete :: TypeTemplate }
   deriving (Show, Eq, Ord)
 
 -- | Expands and removes all the templates in a program.
 expandTemplates :: MonadError Error m => Program -> m Program
-expandTemplates = undefined
+expandTemplates p@(Prog ds) = do
+  let tenv@TEnv{..} = buildTEnv p
+      concr = [ (i, contys) | a <- Map.elems _templateDeps
+                , (i, setty) <- Map.assocs a
+                , contys <- mapMaybe (mapM (mkConcreteMay known)) (Set.toList setty) ]
+      known = Map.keysSet _tdefsTable
+      subTemplatesMay TemplateDef{} = Nothing
+      subTemplatesMay x@NoTemplateDef{} = Just (subTemplatesByIdents known x)
+      removeTemplates = mapMaybe subTemplatesMay
+  insts <- flip runReaderT tenv (flip execStateT mempty (mapM_ expandTrans concr))
+  let newDefs = [ subTypeVars def tys | (i, tyset) <- Map.assocs insts
+                                    , tys <- Set.toList tyset
+                                    , let def = fromJust (Map.lookup i _tdefsTable) ]
+  return $ Prog (removeTemplates (newDefs ++ ds))
+
+
+subTypeVars :: TopDef -> [ConcreteType] -> TopDef
+subTypeVars (TemplateDef vars def) tys =
+  let varAssigs = Map.fromList (zipExact vars tys)
+      allSubs def =
+        transformBi subsClassField
+        $ transformBi subsFnDef
+        $ transformBi subsTypeTemplate def
+      subsTypeTemplate :: TypeTemplate -> TypeTemplate
+      subsTypeTemplate t
+        | NoTemplate (CustomTy tyvar) <- t
+        , Just (unConcrete -> ty) <- Map.lookup tyvar varAssigs
+        = ty
+        | otherwise = t
+      subsFnDef :: FnDef -> FnDef
+      subsFnDef f
+        | FunDef (CustomTy tyvar) fun args b <- f
+        , Just (unConcrete -> ty) <- Map.lookup tyvar varAssigs = case ty of
+            NoTemplate ty -> FunDef ty fun args b
+            Template i tys -> FunDefTemplate i tys fun args b
+        | otherwise = f
+      subsClassField :: ClassItem -> ClassItem
+      subsClassField t
+        | ClassField (CustomTy tyvar) fs <- t
+        , Just (unConcrete -> ty) <- Map.lookup tyvar varAssigs = case ty of
+            NoTemplate ty -> ClassField ty fs
+            Template i tvars -> ClassFieldTemplate i tvars fs
+        | otherwise = t
+  in NoTemplateDef $ case allSubs def of
+    TopFunDef (FunDef ret fun args b) ->
+      TopFunDef (FunDef ret (qualifyIdent fun tys) args b)
+    TopFunDef (FunDefTemplate ret tyvars fun args b) ->
+      TopFunDef (FunDefTemplate ret tyvars (qualifyIdent fun tys) args b)
+    ClassDef (NoParent i) defs ->
+      ClassDef (NoParent (qualifyIdent i tys)) defs
+    ClassDef{} -> error "template subclasses are not supported"
+    StructDef i fields ->
+      StructDef (qualifyIdent i tys) fields
+    TypeDef{} -> error "template typedefs are not supported"
+subTypeVars _ _ = error "not a template definition"
+
+
+subTemplatesByIdents :: Set Ident -> TopDef -> TopDef
+subTemplatesByIdents known def =
+  let subsTempl t
+        | Template i ts <- t =
+            NoTemplate (CustomTy (qualifyIdent i (conc ts)))
+        | otherwise = t
+      subsAppTempl e
+        | EAppTemplate i ts args <- e = EApp (qualifyIdent i (conc ts)) args
+        | otherwise = e
+      subsFnRetTempl f
+        | FunDefTemplate ret tyvars fun args b <- f =
+            FunDef (CustomTy (qualifyIdent ret (map (mkConcrete known) tyvars))) fun args b
+        | otherwise = f
+      conc = map (mkConcrete known)
+  in transformBi subsTempl
+     (transformBi subsAppTempl
+      (transformBi subsFnRetTempl def))
+
+
+qualifyIdent :: Ident -> [ConcreteType] -> Ident
+qualifyIdent (Ident s) ctys = Ident (s ++ "." ++ intercalate "$" (map typeToIdentStr tys))
+  where tys = map unConcrete ctys
+
+buildTEnv :: Program -> TEnv
+buildTEnv p =
+  TEnv{..}
+  where
+    _templateDeps = buildTemplateDeps p
+    _tdefsTable = buildDefMap p
 
 
 -- Map fun/class/struct (Map fun/class/struct (Set [Type]))
-buildTemplateDeps :: Program -> Map Ident (Map Ident (Set [Type]))
+buildTemplateDeps :: Program -> Map Ident (Map Ident (Set [TypeTemplate]))
 buildTemplateDeps p = foldr addInstance mempty . findTemplates <$> buildDefMap p
   where
-    findTemplates x = [ (custy, tys) | Template custy tys <- universeBi x ]
+    findTemplates x = [ (custy, tys) | Template custy tys <- universeBi x ] ++
+                      [ (fun, tys) | EAppTemplate fun tys _ <- universeBi x ] ++
+                      [ (custy, tys) | ClassFieldTemplate custy tys _ <- universeBi x ]
     addInstance (i, tys) = Map.insertWith Set.union i (Set.singleton tys)
-
-known :: MonadReader DefsTable m => Type -> m (Maybe KnownType)
-known t = do
-  k <- isKnown t
-  return $ if k then Just (Known t) else Nothing
-
-isKnown :: MonadReader DefsTable m => Type -> m Bool
-isKnown t = case t of
-  CustomTy t -> isClass t ||^ isStruct t
-  Pointer t  -> isKnown t
-  Array t    -> isTTKnown t
-  List t     -> isTTKnown t
-  _          -> return True
-  where
-    isTTKnown t = case t of
-      NoTemplate x  -> isKnown x
-      Template i ts -> allM isKnown ts
-
-isClass :: MonadReader DefsTable m => Ident -> m Bool
-isClass i = Map.member i <$> asks _classTable
-
-isStruct :: MonadReader DefsTable m => Ident -> m Bool
-isStruct i = Map.member i <$> asks _structTable
-
-buildDefMap :: Program -> Map Ident TopDef
-buildDefMap (Prog ds) = foldr addTop mempty ds
-  where addTop t = Map.insert iden t
-          where
-            def = case t of
-              TemplateDef _ d -> d
-              NoTemplateDef d -> d
-            iden = case def of
-              TypeDef _real alias          -> alias
-              TopFunDef (FunDef _ fun _ _) -> fun
-              StructDef struct _           -> struct
-              ClassDef cl _                -> getClassName cl
 
 templateTypeVars :: (MonadError Error m, MonadReader TEnv m) => Ident -> m [Ident]
 templateTypeVars i = do
-  td <- fromMaybeM (errTemplate "definition not found") (Map.lookup i <$> asks _tdefsTable)
+  td <- fromMaybeM (errTemplate $ "definition not found: " ++ show i)
+        (Map.lookup i <$> asks _tdefsTable)
   case td of
     TemplateDef tvars _ -> return tvars
-    _ -> errTemplate "definition is not a template"
+    _                   -> errTemplate $ "definition is not a template\n" ++ show td
 
-expandTrans :: (MonadError Error m, MonadReader TEnv m, MonadState (Map Ident (Set [KnownType])) m)
-  => (Ident, [KnownType]) -> m ()
+expandTrans :: forall m.
+  (MonadError Error m, MonadReader TEnv m
+  , MonadState (Map Ident (Set [ConcreteType])) m)
+  => (Ident, [ConcreteType]) -> m ()
 expandTrans (i, ts) = do
   s <- fromMaybe mempty . Map.lookup i <$> get
-  if Set.member ts s
-    then return ()
-    else do
+  unless (Set.member ts s) $ do
     let s' = Set.insert ts s
     modify (Map.insert i s')
-    deps <- asks _templateDeps
-    undefined
+    vars <- templateTypeVars i
+    varAssigs <- fromMaybeM (errTemplate "wrong template arity")
+                 (return (Map.fromList <$> zipExactMay vars ts))
+    knownCTys <- Map.keysSet <$> asks _tdefsTable
+    let
+      mapReplaceVars :: [TypeTemplate] -> m [ConcreteType]
+      mapReplaceVars = mapM (fmap (mkConcrete knownCTys) . replaceVars)
+      replaceVars = transformBiM replaceVar
+      replaceVar t@(NoTemplate (CustomTy tyvar))
+        | Just (unConcrete -> ct) <- Map.lookup tyvar varAssigs = return ct
+        | isConcrete knownCTys t = return t
+        | otherwise = errTemplate "unbound type variable"
+      replaceVar a = return a
+    deps <- fromMaybeM (errTemplate "no deps")
+      (Map.lookup i <$> asks _templateDeps)
+    x <- sequence [ (i,) <$> concreteInst | (i, tyset) <- Map.assocs deps
+              , tempInst <- Set.toList tyset
+              , let concreteInst = mapReplaceVars tempInst] -- [(Ident, [ConcreteType])]
+    mapM_ expandTrans x
+
+-- | Replace with mkConcrete = const Concrete after debugging.
+mkConcrete :: Set Ident -> TypeTemplate -> ConcreteType
+mkConcrete defs = fromMaybe (error "not a concrete type") . mkConcreteMay defs
+
+mkConcreteMay :: Set Ident -> TypeTemplate -> Maybe ConcreteType
+mkConcreteMay defs ty
+  | isConcrete defs ty = Just (Concrete ty)
+  | otherwise = Nothing

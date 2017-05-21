@@ -6,6 +6,8 @@ Prog.   Program ::= [TopDef] ;
 
 FunDef.    FnDef ::= Type Ident "(" [Arg] ")" Blk ;
 
+FunDefTemplate. FnDef ::= Ident ":<" [TypeTemplate] ">" Ident "(" [Arg] ")" Blk ;
+
 TemplateDef. TopDef ::= "template" "<" [Ident] ">" IdentDef ;
 
 NoTemplateDef. TopDef ::= IdentDef;
@@ -40,7 +42,7 @@ NoParent. ClassName ::= Ident ;
 
 ClassField.      ClassItem ::= Type [Ident] ";" ;
 
-ClassFieldT.    ClassItem ::= Ident "<" [Type]">" [Ident] ";" ;
+ClassFieldTemplate.    ClassItem ::= Ident "<" [TypeTemplate]">" [Ident] ";" ;
 
 ClassMethod. ClassItem ::= FnDef ;
 
@@ -52,9 +54,9 @@ separator ClassItem "" ;
 
 NoTemplate. TypeTemplate ::= Type ;
 
-Template.   TypeTemplate ::= Ident "<" [Type] ">" ;
+Template.   TypeTemplate ::= Ident "<" [TypeTemplate] ">" ;
 
-separator Type "," ;
+separator nonempty TypeTemplate "," ;
 
 -- statements ----------------------------------------------
 
@@ -119,7 +121,7 @@ String.   Type ::= "string" ;
 Array.    Type ::= TypeTemplate "[]" ;
 
 internal
-Pointer.  Type ::= Type ;
+Pointer.  Type ::= Type ; -- if I replace Type with TypeTemplate compilation does not halt in ghc-8.0.* but it halts in 7.10.3. wtf
 
 List.     Type ::= "jlist" "<" TypeTemplate ">" ;
 
@@ -154,6 +156,8 @@ ENullPtr.    Expr7     ::= "(" Type ")null" ;
 ESelf.       Expr7     ::= "self" ;
 
 EApp.        Expr7     ::= Ident "(" [Expr] ")" ;
+
+EAppTemplate. Expr7     ::= Ident ":<" [TypeTemplate] ">" "(" [Expr] ")" ;
 
 EFree.       Expr7     ::= "free" "(" Expr ")" ;
 

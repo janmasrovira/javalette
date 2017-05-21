@@ -1,17 +1,10 @@
 {-# LANGUAGE FlexibleContexts    #-}
-{-# LANGUAGE RecordWildCards     #-}
 {-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE TupleSections       #-}
 module Javalette.Error where
 
 import           Control.Monad.Except
-import           Data.Generics.Uniplate.Data
-import           Data.Map                       (Map)
-import qualified Data.Map                       as Map
-import           Data.Maybe
-import           Extra
 import           Javalette.Grammar.AbsJavalette
-
 
 data Error =
   Internal String

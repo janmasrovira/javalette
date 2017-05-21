@@ -373,6 +373,7 @@ genExp e = case e of
   ETyExpr ty ESelf        -> loadVar (unIdent selfIdent)
   ETyExpr ty a            -> genExp a
   ETyCast t0 e t1         -> gcast t0 e t1
+  EAppTemplate{}          -> error "template app"
   EFree{}                 -> error "EFree is void"
   ESelf                   -> error "Invalid use of self"
   EListCompr{}            -> error "sugar expr"

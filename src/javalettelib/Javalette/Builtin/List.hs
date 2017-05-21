@@ -10,157 +10,159 @@ import           Extra
 import           Javalette.Common
 import           Javalette.Grammar.AbsJavalette
 
+builtinListsTransform = id
+
 -- | This transformation should be applied before the preprocess.
-builtinListsTransform :: Program -> Program
-builtinListsTransform p0 = transdProg
-  where
-    tyelems = Set.toList (collectListElemTypes p0)
-    (Prog ds1) = desugarLists p0
-    p2 = Prog (concatMap jlistTypeInstance tyelems ++ ds1)
-    transdProg = substListTypes p2
+-- builtinListsTransform :: Program -> Program
+-- builtinListsTransform p0 = transdProg
+--   where
+--     tyelems = Set.toList (collectListElemTypes p0)
+--     (Prog ds1) = desugarLists p0
+--     p2 = Prog (concatMap jlistTypeInstance tyelems ++ ds1)
+--     transdProg = substListTypes p2
 
-jlistTypeInstance :: Type -> [TopDef]
-jlistTypeInstance tyelem =
-  [ templateNodeStructDef tyelem
-  , templateListClassDef tyelem
-  , templateStaticConsDef tyelem ]
-  ++ [templateStaticEnumDef | tyelem == Int]
+-- jlistTypeInstance :: Type -> [TopDef]
+-- jlistTypeInstance tyelem =
+--   [ templateNodeStructDef tyelem
+--   , templateListClassDef tyelem
+--   , templateStaticConsDef tyelem ]
+--   ++ [templateStaticEnumDef | tyelem == Int]
 
--- | Apply before substituting types.
-desugarLists :: Program -> Program
-desugarLists = transformBi subs
-  where
-    subs :: Expr -> Expr
-    subs (EListLit (noTemplate -> tyelem) elems) =
-      foldr staticCons (ENew (NoTemplate (List (NoTemplate tyelem)))) elems
-      where
-        staticCons :: Expr -> Expr -> Expr
-        staticCons ele acc = EApp (staticConsIdent tyelem) [acc, ele]
-    subs (EEnum ini end) = EApp staticEnumIdent [ini, end]
-    subs (EListCompr tyelem expr lss) =
-      EBlockDecl (NoTemplate (List (tyelem))) listVarIdent (
-      Block (Ass (LhsIdent listVarIdent) (ENew (NoTemplate (List tyelem)))
-             : desugarLStmts lss))
-        where
-          desugarLStmts :: [ListComprStmt] -> [Stmt]
-          desugarLStmts (s:ss) = case s of
-            LGenerator tyvar var lst -> [
-              Decl (NoTemplate (List tyvar)) [Init itVarIdent (EMethodCall lst iteratorIdent [])]
-              , While (Not (EMethodCall (EVar itVarIdent) emptyIdent []))
-                (BStmt $ Block $ [
-                    Decl tyvar [Init var (EMethodCall (EVar itVarIdent) popIdent [])]
-                    ] ++ desugarLStmts ss)
-              ]
-            LDecl ty var val -> [
-              BStmt $ Block (
-                  Decl ty [Init var val]
-                  : desugarLStmts ss
-                  )]
-            LGuard cond -> [
-              Cond cond (BStmt (Block (desugarLStmts ss)))
-              ]
-          desugarLStmts [] =
-            [SExp (EMethodCall (EVar (listVarIdent)) appendIdent [expr])]
-          listVarIdent = Ident "internal.listcomp"
-          itVarIdent = Ident "internal.it"
-    subs e = e
+-- -- | Apply before substituting types.
+-- desugarLists :: Program -> Program
+-- desugarLists = transformBi subs
+--   where
+--     subs :: Expr -> Expr
+--     subs (EListLit (noTemplate -> tyelem) elems) =
+--       foldr staticCons (ENew (NoTemplate (List (NoTemplate tyelem)))) elems
+--       where
+--         staticCons :: Expr -> Expr -> Expr
+--         staticCons ele acc = EApp (staticConsIdent tyelem) [acc, ele]
+--     subs (EEnum ini end) = EApp staticEnumIdent [ini, end]
+--     subs (EListCompr tyelem expr lss) =
+--       EBlockDecl (NoTemplate (List (tyelem))) listVarIdent (
+--       Block (Ass (LhsIdent listVarIdent) (ENew (NoTemplate (List tyelem)))
+--              : desugarLStmts lss))
+--         where
+--           desugarLStmts :: [ListComprStmt] -> [Stmt]
+--           desugarLStmts (s:ss) = case s of
+--             LGenerator tyvar var lst -> [
+--               Decl (NoTemplate (List tyvar)) [Init itVarIdent (EMethodCall lst iteratorIdent [])]
+--               , While (Not (EMethodCall (EVar itVarIdent) emptyIdent []))
+--                 (BStmt $ Block $ [
+--                     Decl tyvar [Init var (EMethodCall (EVar itVarIdent) popIdent [])]
+--                     ] ++ desugarLStmts ss)
+--               ]
+--             LDecl ty var val -> [
+--               BStmt $ Block (
+--                   Decl ty [Init var val]
+--                   : desugarLStmts ss
+--                   )]
+--             LGuard cond -> [
+--               Cond cond (BStmt (Block (desugarLStmts ss)))
+--               ]
+--           desugarLStmts [] =
+--             [SExp (EMethodCall (EVar (listVarIdent)) appendIdent [expr])]
+--           listVarIdent = Ident "internal.listcomp"
+--           itVarIdent = Ident "internal.it"
+--     subs e = e
 
-collectListElemTypes :: Program -> Set Type
-collectListElemTypes p =
-  Set.fromList $ [ noTemplate tyelem | EListLit tyelem _ <- universeBi p ] ++
-  -- [ Int | a@(EEnum _ _) <- universeBi p ] ++
-  [ error $ "enum: " ++ show a | a@(EEnum _ _) <- universeBi p ] ++
-  [ noTemplate tyelem | List tyelem <- universeBi p ]
+-- collectListElemTypes :: Program -> Set Type
+-- collectListElemTypes p =
+--   Set.fromList $ [ noTemplate tyelem | EListLit tyelem _ <- universeBi p ] ++
+--   -- [ Int | a@(EEnum _ _) <- universeBi p ] ++
+--   [ error $ "enum: " ++ show a | a@(EEnum _ _) <- universeBi p ] ++
+--   [ noTemplate tyelem | List tyelem <- universeBi p ]
 
-substListTypes :: Program -> Program
-substListTypes = rewriteBi subs
-  where
-    subs ty
-      | List (noTemplate -> tyelem) <- ty = Just (listType tyelem)
-      | otherwise = Nothing
+-- substListTypes :: Program -> Program
+-- substListTypes = rewriteBi subs
+--   where
+--     subs ty
+--       | List (noTemplate -> tyelem) <- ty = Just (listType tyelem)
+--       | otherwise = Nothing
 
-listType :: Type -> Type
-listType = CustomTy . listIdent
+-- listType :: Type -> Type
+-- listType = CustomTy . listIdent
 
-listIdent :: Type -> Ident
-listIdent tyelem = typeToIdent (List (NoTemplate tyelem))
+-- listIdent :: Type -> Ident
+-- listIdent tyelem = typeToIdent (List (NoTemplate tyelem))
 
-emptyIdent :: Ident
-emptyIdent = Ident "empty"
+-- emptyIdent :: Ident
+-- emptyIdent = Ident "empty"
 
-iteratorIdent :: Ident
-iteratorIdent = Ident "iterator"
+-- iteratorIdent :: Ident
+-- iteratorIdent = Ident "iterator"
 
-popIdent :: Ident
-popIdent = Ident "pop"
+-- popIdent :: Ident
+-- popIdent = Ident "pop"
 
-appendIdent :: Ident
-appendIdent = Ident "append"
+-- appendIdent :: Ident
+-- appendIdent = Ident "append"
 
-nodeType :: Type -> Type
-nodeType = CustomTy . templateNodeIdent
+-- nodeType :: Type -> Type
+-- nodeType = CustomTy . templateNodeIdent
 
-nodePtrType :: Type -> Type
-nodePtrType = Pointer . nodeType
+-- nodePtrType :: Type -> Type
+-- nodePtrType = Pointer . nodeType
 
-templateNodeIdent :: Type -> Ident
-templateNodeIdent tyelem = Ident ("jlist.node." ++ typeToIdentStr tyelem)
+-- templateNodeIdent :: Type -> Ident
+-- templateNodeIdent tyelem = Ident ("jlist.node." ++ typeToIdentStr tyelem)
 
-staticConsIdent :: Type -> Ident
-staticConsIdent tyelem = Ident ("jlist.cons." ++ typeToIdentStr tyelem)
+-- staticConsIdent :: Type -> Ident
+-- staticConsIdent tyelem = Ident ("jlist.cons." ++ typeToIdentStr tyelem)
 
-staticEnumIdent :: Ident
-staticEnumIdent = Ident ("jlist.enum." ++ typeToIdentStr Int)
+-- staticEnumIdent :: Ident
+-- staticEnumIdent = Ident ("jlist.enum." ++ typeToIdentStr Int)
 
 
-templateNodeStructDef :: Type -> TopDef
-templateNodeStructDef tyelem =
-  NoTemplateDef $ StructDef
-    (templateNodeIdent tyelem)
-    [ DeclItem (NoTemplate tyelem) [Ident "elem"]
-    , DeclItem (NoTemplate $ Pointer (CustomTy (templateNodeIdent tyelem))) [Ident "next"]
-    ]
+-- templateNodeStructDef :: Type -> TopDef
+-- templateNodeStructDef tyelem =
+--   NoTemplateDef $ StructDef
+--     (templateNodeIdent tyelem)
+--     [ DeclItem (NoTemplate tyelem) [Ident "elem"]
+--     , DeclItem (NoTemplate $ Pointer (CustomTy (templateNodeIdent tyelem))) [Ident "next"]
+--     ]
 
-templateStaticConsDef :: Type -> TopDef
-templateStaticConsDef tyelem =
-  NoTemplateDef $ TopFunDef
-    (FunDef
-       (listType tyelem)
-       (staticConsIdent tyelem)
-       [Argument (NoTemplate $ listType tyelem) (Ident "l"), Argument (NoTemplate tyelem) (Ident "x")]
-       (Block
-          [ SExp
-              (EMethodCall (EVar (Ident "l")) (Ident "cons") [EVar (Ident "x")])
-          , Return (EVar (Ident "l"))
-          ]))
+-- templateStaticConsDef :: Type -> TopDef
+-- templateStaticConsDef tyelem =
+--   NoTemplateDef $ TopFunDef
+--     (FunDef
+--        (listType tyelem)
+--        (staticConsIdent tyelem)
+--        [Argument (NoTemplate $ listType tyelem) (Ident "l"), Argument (NoTemplate tyelem) (Ident "x")]
+--        (Block
+--           [ SExp
+--               (EMethodCall (EVar (Ident "l")) (Ident "cons") [EVar (Ident "x")])
+--           , Return (EVar (Ident "l"))
+--           ]))
 
-templateStaticEnumDef :: TopDef
-templateStaticEnumDef = let tyelem = Int in
-  NoTemplateDef $ TopFunDef
-    (FunDef
-       (listType tyelem)
-       staticEnumIdent
-       [Argument (NoTemplate Int) (Ident "a"), Argument (NoTemplate Int) (Ident "b")]
-       (Block
-          [ Decl
-              (NoTemplate (CustomTy (listIdent tyelem)))
-              [Init (Ident "l") (ENew (NoTemplate (CustomTy (listIdent tyelem))))]
-          , While
-              (ERel (EVar (Ident "a")) LE (EVar (Ident "b")))
-              (BStmt
-                 (Block
-                    [ SExp
-                        (EMethodCall
-                           (EVar (Ident "l"))
-                           appendIdent
-                           [EVar (Ident "a")])
-                    , Incr (Ident "a")
-                    ]))
-          , Return (EVar (Ident "l"))
-          ]))
+-- templateStaticEnumDef :: TopDef
+-- templateStaticEnumDef = let tyelem = Int in
+--   NoTemplateDef $ TopFunDef
+--     (FunDef
+--        (listType tyelem)
+--        staticEnumIdent
+--        [Argument (NoTemplate Int) (Ident "a"), Argument (NoTemplate Int) (Ident "b")]
+--        (Block
+--           [ Decl
+--               (NoTemplate (CustomTy (listIdent tyelem)))
+--               [Init (Ident "l") (ENew (NoTemplate (CustomTy (listIdent tyelem))))]
+--           , While
+--               (ERel (EVar (Ident "a")) LE (EVar (Ident "b")))
+--               (BStmt
+--                  (Block
+--                     [ SExp
+--                         (EMethodCall
+--                            (EVar (Ident "l"))
+--                            appendIdent
+--                            [EVar (Ident "a")])
+--                     , Incr (Ident "a")
+--                     ]))
+--           , Return (EVar (Ident "l"))
+--           ]))
 
-templateListClassDef :: Type -> TopDef
-templateListClassDef t = templateStaticEnumDef
+-- templateListClassDef :: Type -> TopDef
+-- templateListClassDef t = templateStaticEnumDef
 -- templateListClassDef tyelem =
 --   let identSetPtr = Ident "private.setPtr"
 --       identGetPtr = Ident "private.getPtr"

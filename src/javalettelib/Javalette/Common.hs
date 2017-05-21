@@ -10,7 +10,10 @@ import           Data.Generics.Uniplate.Data
 import           Data.Map                       (Map)
 import qualified Data.Map                       as Map
 import           Data.Maybe
+import           Data.Set                       (Set)
+import qualified Data.Set                       as Set
 import           Extra
+import           Javalette.Error
 import           Javalette.Error
 import           Javalette.Grammar.AbsJavalette
 
@@ -56,6 +59,7 @@ catDeclItem (DeclItem (noTemplate -> ty) idens) = map (ty, ) idens
 
 funSignature :: FnDef -> (Ident, TypeSignature)
 funSignature (FunDef ret name args _) = (name, (ret, map argType args))
+funSignature _                        = error "template FnDef"
 
 typeSignature :: FnDef -> TypeSignature
 typeSignature = snd . funSignature
@@ -67,7 +71,7 @@ unPointerType :: Type -> Maybe Type
 unPointerType (Pointer t) = Just t
 unPointerType _           = Nothing
 
-unTypeTemplate :: TypeTemplate -> (Type, Maybe [Type])
+unTypeTemplate :: TypeTemplate -> (Type, Maybe [TypeTemplate])
 unTypeTemplate (Template n ts) = (CustomTy n, Just ts)
 unTypeTemplate (NoTemplate t)  = (t, Nothing)
 
@@ -76,6 +80,13 @@ noTemplate :: TypeTemplate -> Type
 noTemplate t
   | (ty, Nothing) <- unTypeTemplate t = ty
   | otherwise = error "template found"
+
+-- ignoreTemplateDef :: TopDef -> IdentDef
+-- ignoreTemplateDef (NoTemplateDef d) = d
+-- ignoreTemplateDef (TemplateDef _ d) = d
+
+-- ignoreTemplateDefs :: [TopDef] -> [IdentDef]
+-- ignoreTemplateDefs = map ignoreTemplateDef
 
 noTemplateDef :: TopDef -> IdentDef
 noTemplateDef (NoTemplateDef d) = d
@@ -86,30 +97,32 @@ noTemplateDefs = map noTemplateDef
 
 methodToFun :: ClassItem -> FnDef
 methodToFun (ClassMethod f) = f
-methodToFun _               = undefined
+methodToFun d               = error $ "def is not a method" ++ show d
 
 funToMethod :: FnDef -> ClassItem
 funToMethod = ClassMethod
 
-typeToIdent :: Type -> Ident
+typeToIdent :: TypeTemplate -> Ident
 typeToIdent = Ident . typeToIdentStr
 
-typeToIdentStr :: Type -> String
-typeToIdentStr ty = case ty of
-  Int                     -> "int"
-  Double                  -> "double"
-  CustomTy (Ident i)      -> i
-  Bool                    -> "boolean"
-  List (noTemplate -> t)  -> "jlist." ++ typeToIdentStr t
-  Array (noTemplate -> t) -> "array." ++ typeToIdentStr t
-  Pointer t               -> parens (typeToIdentStr t) ++ "*";
-  _                       -> error "typetoident"
+typeToIdentStr :: TypeTemplate -> String
+typeToIdentStr tt = case tt of
+  Template (Ident i) ts -> i ++ "<" ++ commaSep (map typeToIdentStr ts) ++ ">"
+  NoTemplate ty -> case ty of
+    Int                     -> "int"
+    Double                  -> "double"
+    CustomTy (Ident i)      -> i
+    Bool                    -> "boolean"
+    List t  -> "jlist." ++ typeToIdentStr t
+    Array t -> "array." ++ typeToIdentStr t
+    Pointer t               -> parens (typeToIdentStr (NoTemplate t)) ++ "*";
+    _                       -> error "typetoident"
 
 getClassName :: ClassName -> Ident
 getClassName (Parent a _) = a
 getClassName (NoParent a) = a
 
-buildClassTable :: forall m. MonadError String m => Program -> m ClassTable
+buildClassTable :: forall m. MonadError Error m => Program -> m ClassTable
 buildClassTable (Prog (noTemplateDefs -> ds)) = foldM addClass mempty ds
   where
     addClass tbl (ClassDef namep citems) =
@@ -121,13 +134,13 @@ buildClassTable (Prog (noTemplateDefs -> ds)) = foldM addClass mempty ds
         -- _fields = concatMap catDeclItem [ df | ClassField df <- citems ]
         _fields = concatMap catDeclItem [ DeclItem (NoTemplate ty) names | ClassField ty names <- citems ]
         _methods = Map.fromList [ funSignature d | ClassMethod d <- citems ]
-        errDupClass = throwError $ "Duplicate class definition " ++ show name
+        errDupClass = errGeneric $ "Duplicate class definition " ++ show name
         (name, _parent) = case namep of
           Parent a b -> (a, Just b)
           NoParent a -> (a, Nothing)
     addClass tbl _ = return tbl
 
-substAliasProg :: MonadError String m => Program -> m Program
+substAliasProg :: MonadError Error m => Program -> m Program
 substAliasProg p = (`substAlias`p) <$> buildTypedefsTable p
 
 -- | Substitutes typedef aliases with their real type.
@@ -139,19 +152,19 @@ substAlias tbl = transformBi got
 
 
 -- TODO: add support for transitive typedefs.
-buildTypedefsTable :: MonadError String m => Program -> m (Map Ident Type)
+buildTypedefsTable :: MonadError Error m => Program -> m (Map Ident Type)
 buildTypedefsTable (Prog (noTemplateDefs -> ds)) = foldM addTypedef mempty ds
   where
     addTypedef tbl def =
       case def of
         TypeDef realty alias -> do
-          when (alias == realty) (throwError "typedef loop")
+          when (alias == realty) (errGeneric "typedef loop")
           case insertLookup alias (Pointer (CustomTy realty)) tbl of
             (Nothing, t') -> return t'
-            _             -> throwError "duplicated alias definition"
+            _             -> errGeneric "duplicated alias definition"
         _ -> return tbl
 
-subsObjTypesToPointersProg :: MonadError String f => Program -> f Program
+subsObjTypesToPointersProg :: MonadError Error f => Program -> f Program
 subsObjTypesToPointersProg p = (`substObjTypesToPointers`p) <$> buildClassTable p
 
 substObjTypesToPointers :: ClassTable -> Program -> Program
@@ -180,7 +193,7 @@ buildDefsTable :: MonadError Error m => Program -> m DefsTable
 buildDefsTable p = do
   _funTable <- buildFunTable p
   _structTable <- buildStructTable p
-  _classTable <- exceptCatch errGeneric (buildClassTable p)
+  _classTable <- buildClassTable p
   return DefsTable{..}
 
 -- | Scans the types of all definitions.
@@ -225,3 +238,42 @@ buildStructTable (Prog (noTemplateDefs -> ds)) = foldM addStruct mempty ds
               (Nothing, t') -> return t'
               _             -> errDupField ident
     addStruct tbl _ = return tbl
+
+buildDefMap :: Program -> Map Ident TopDef
+buildDefMap (Prog ds) = foldr addTop mempty ds
+  where addTop t = Map.insert iden t
+          where
+            def = case t of
+              TemplateDef _ d -> d
+              NoTemplateDef d -> d
+            iden = case def of
+              TypeDef _real alias                  -> alias
+              TopFunDef (FunDef _ fun _ _)         -> fun
+              TopFunDef (FunDefTemplate ty tyvars fun _ _) -> fun
+              StructDef struct _                   -> struct
+              ClassDef cl _                        -> getClassName cl
+
+-- | True if it has no type variables in it. The first argument is the set of
+-- defined names, i.e. structs, classes and typedefs.
+isConcrete :: Set Ident -> TypeTemplate -> Bool
+isConcrete known ty = all (`Set.member`known) [ i | CustomTy i <- universeBi ty ]
+
+-- isConcrete :: Set Ident -> Type -> Bool
+-- isConcrete defs ty = case ty of
+--   CustomTy t -> Set.member t defs
+--   Pointer t  -> isConcrete defs t
+--   Array t    -> isTTConcrete t
+--   List t     -> isTTConcrete t
+--   _          -> True
+--   where
+--     isTTConcrete t = case t of
+--       NoTemplate x  -> isConcrete defs x
+--       Template _ ts -> all (isConcrete defs) ts
+
+
+
+isClass :: DefsTable -> Ident -> Bool
+isClass defs i = Map.member i (_classTable defs)
+
+isStruct :: DefsTable -> Ident -> Bool
+isStruct defs i = Map.member i (_structTable defs)
