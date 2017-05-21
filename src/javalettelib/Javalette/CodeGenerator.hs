@@ -112,6 +112,7 @@ genClassMethod classname (FunDef (mapType -> t) (Ident fun) explicitargs (Block 
   where allArgs = thisArg : explicitargs
         thisArg = selfArgument
         selfArgument = Argument (NoTemplate (Pointer (CustomTy classname))) selfIdent
+genClassMethod _ _ = error "template"
 
 selfIdent :: Ident
 selfIdent = Ident "self"
@@ -295,7 +296,6 @@ mapType ty = case ty of
   Array (go . noTemplate -> r) -> arrayOfType r
   Pointer (go -> t)            -> IR.Pointer t
   CustomTy ct                  -> IR.Declared (structTypeValue ct)
-  List{}                       -> error "sugar type"
   where go = mapType
 
 stuctTypeName :: Ident -> Ident
@@ -366,7 +366,7 @@ genExp e = case e of
   EArrIx a ixs            -> garrix a ixs
   EDeref e (Ident f)      -> gderef e f
   ENew ptrty              -> gnew ptrty
-  ENullPtr ty             -> gnullptr ty
+  ENullPtr (noTemplate -> ty)             -> gnullptr ty
   EMethodCall e m as      -> genMethodCall call e m as
   EBlockDecl ty (Ident var) b -> geblockdecl ty var b
   EBlock (Ident var) b    -> geblock var b

@@ -1,11 +1,12 @@
-jlist<jlist<int>> powerSet(jlist<int> s) {
-  if (s.empty()) return <jlist<int>>[ <int>[ ] ];
-  int x = s.head();
-  jlist<int> t = s.iterator();
+template <T>
+List:<List<T>> powerSet(List<T> s) {
+  if (s.empty()) return <List<T>>[ <T>[ ] ];
+  T x = s.head();
+  List<T> t = s.iterator();
   t.vpop();
-  jlist<jlist<int>> x0 = powerSet(t);
-  jlist<jlist<int>> x1 = powerSet(t);
-  jlist<jlist<int>> it = x1.iterator();
+  List<List<T>> x0 = powerSet:<T>(t);
+  List<List<T>> x1 = powerSet:<T>(t);
+  List<List<T>> it = x1.iterator();
   while (!it.empty()) {
     it.head().cons(x);
     it.vpop();
@@ -14,10 +15,10 @@ jlist<jlist<int>> powerSet(jlist<int> s) {
   return x1;
 }
 
-void printSets(jlist<jlist<int>> p) {
-  jlist<jlist<int>> iti = p.iterator();
+void printSets(List<List<int>> p) {
+  List<List<int>> iti = p.iterator();
   while (!iti.empty()) {
-    jlist<int> itj = iti.pop().iterator();
+    List<int> itj = iti.pop().iterator();
     printString_("{");
     while(!itj.empty()) {
       printInt_(itj.pop());
@@ -28,8 +29,8 @@ void printSets(jlist<jlist<int>> p) {
 }
 
 int main() {
-  jlist<int> l = [1..5];
-  jlist<jlist<int>> p = powerSet(l);
+  List<int> l = [1..5];
+  List<List<int>> p = powerSet:<int>(l);
   printInt(p.length());
   printSets(p);
   return 0;

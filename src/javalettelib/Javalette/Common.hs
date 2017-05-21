@@ -107,16 +107,16 @@ typeToIdent = Ident . typeToIdentStr
 
 typeToIdentStr :: TypeTemplate -> String
 typeToIdentStr tt = case tt of
-  Template (Ident i) ts -> i ++ "<" ++ commaSep (map typeToIdentStr ts) ++ ">"
+  Template (Ident i) ts -> i ++ llvmparens (commaSep (map typeToIdentStr ts))
   NoTemplate ty -> case ty of
-    Int                     -> "int"
-    Double                  -> "double"
-    CustomTy (Ident i)      -> i
-    Bool                    -> "boolean"
-    List t  -> "jlist." ++ typeToIdentStr t
-    Array t -> "array." ++ typeToIdentStr t
-    Pointer t               -> parens (typeToIdentStr (NoTemplate t)) ++ "*";
-    _                       -> error "typetoident"
+    Int                -> "int"
+    Double             -> "double"
+    CustomTy (Ident i) -> i
+    Bool               -> "boolean"
+    Array t            -> "array." ++ typeToIdentStr t
+    Pointer t          -> parens (typeToIdentStr (NoTemplate t)) ++ "*";
+    _                  -> error "typetoident"
+  where llvmparens str = "$" ++ str ++ "_" --TODO: find better characters
 
 getClassName :: ClassName -> Ident
 getClassName (Parent a _) = a
@@ -131,7 +131,6 @@ buildClassTable (Prog (noTemplateDefs -> ds)) = foldM addClass mempty ds
         _             -> errDupClass
       where
         clinfo = ClassInfo {..}
-        -- _fields = concatMap catDeclItem [ df | ClassField df <- citems ]
         _fields = concatMap catDeclItem [ DeclItem (NoTemplate ty) names | ClassField ty names <- citems ]
         _methods = Map.fromList [ funSignature d | ClassMethod d <- citems ]
         errDupClass = errGeneric $ "Duplicate class definition " ++ show name
@@ -151,7 +150,6 @@ substAlias tbl = transformBi got
     got ty                 = ty
 
 
--- TODO: add support for transitive typedefs.
 buildTypedefsTable :: MonadError Error m => Program -> m (Map Ident Type)
 buildTypedefsTable (Prog (noTemplateDefs -> ds)) = foldM addTypedef mempty ds
   where
@@ -247,11 +245,11 @@ buildDefMap (Prog ds) = foldr addTop mempty ds
               TemplateDef _ d -> d
               NoTemplateDef d -> d
             iden = case def of
-              TypeDef _real alias                  -> alias
-              TopFunDef (FunDef _ fun _ _)         -> fun
+              TypeDef _real alias                          -> alias
+              TopFunDef (FunDef _ fun _ _)                 -> fun
               TopFunDef (FunDefTemplate ty tyvars fun _ _) -> fun
-              StructDef struct _                   -> struct
-              ClassDef cl _                        -> getClassName cl
+              StructDef struct _                           -> struct
+              ClassDef cl _                                -> getClassName cl
 
 -- | True if it has no type variables in it. The first argument is the set of
 -- defined names, i.e. structs, classes and typedefs.

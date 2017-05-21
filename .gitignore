@@ -26,3 +26,4 @@ auto
 /doc/lists.pdf
 src/*.ll
 src/*.jl
+*.ll

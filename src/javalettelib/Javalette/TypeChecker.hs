@@ -93,10 +93,11 @@ checkProgram :: MonadError Error m => Program -> m (DefsTable, CheckedProgram)
 checkProgram p0 = do
   p1@(Prog ds) <-
     return
+    >=> return . builtinListsTransform
     >=> expandTemplates
+    -- >=> (\p -> traceM ("expanded program: " ++ show p) >> return p)
     >=> substAliasProg
     >=> subsObjTypesToPointersProg
-    >=> return . builtinListsTransform
     $ p0
   ft1 <- buildDefsTable p1
   flip runReaderT ft1 $ do
@@ -320,11 +321,6 @@ lookupLhsType structs vl lhs = case lhs of
       Pointer (CustomTy struct) -> lookupStructFieldType structs struct field
       t                         -> errNoPointer Nothing t
 
-collectListElemTypes :: CheckedProgram -> Set Type
-collectListElemTypes (Checked p) = Set.fromList
-  [ tyelem | ETyExpr (List (noTemplate -> tyelem)) _ <- universeBi p ]
-
-
 lookupIxArrayType :: (MonadError Error m) => VarLookup -> Ident -> [a] -> m Type
 lookupIxArrayType vl var ixs = do
   t <- lookupVarType vl var
@@ -354,7 +350,7 @@ inferExpr_ e' = case e' of
   ELitInt _    -> return (type_ Int)
   ELitDouble _ -> return (type_ Double)
   EString _ -> return (type_ String)
-  ENullPtr ty -> case ty of
+  ENullPtr (noTemplate -> ty) -> case ty of
     Pointer{} -> return (type_ ty)
     _         -> errNoPointer (Just e') ty
   ENew (noTemplate -> ty) -> return (type_ (Pointer ty))
@@ -491,7 +487,6 @@ lookupClassMethod t cl meth = case Map.lookup cl t of
   _ -> errGeneric $ "Class not defined: " ++ show cl
 
 -- | Returns True when a >= b (i.e. a is equal to or is a superclass of b)
--- TODO: builtin lists
 (>==) :: MonadReader ExprCtx m => Type -> Type -> m Bool
 a >== b
   | a == b = return True

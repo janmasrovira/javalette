@@ -1,5 +1,5 @@
-void printIntList(jlist<int> l) {
-  jlist<int> it = l.iterator();
+void printIntList(List<int> l) {
+  List<int> it = l.iterator();
   printString_("[");
   while (!it.empty()) {
     printInt_(it.pop());
@@ -8,28 +8,28 @@ void printIntList(jlist<int> l) {
   printString("]");
 }
 
-jlist<jlist<int>> concatLists(jlist<jlist<jlist<int>>> ls) {
-  jlist<jlist<int>> r = <jlist<int>>[ ];
-  jlist<jlist<jlist<int>>> it = ls.iterator();
+List:<List<int>> concatLists(List<List<List<int>>> ls) {
+  List<List<int>> r = <List<int>>[ ];
+  List<List<List<int>>> it = ls.iterator();
   while (!it.empty()) r.concat(it.pop());
   return r;
 }
 
-jlist<jlist<int>> permutations(jlist<int> l) {
-  if (l.empty()) return <jlist<int>> [l];
-  return concatLists ([ jlist<jlist<int>> : pc |
+List:<List<int>> permutations(List<int> l) {
+  if (l.empty()) return <List<int>> [l];
+  return concatLists ([ List<List<int>> : pc |
            int i <- [0..l.length() - 1]
-           , jlist<int> c = l.shallowCopy()
+           , List<int> c = l.shallowCopy()
            , int x = c.remove(i)
-           , jlist<jlist<int>> pc = [ jlist<int> :
+           , List<List<int>> pc = [ List<int> :
                                       with pci { pci.cons(x);  }
-                                      | jlist<int> pci <- permutations(c) ]
+                                      | List<int> pci <- permutations(c) ]
            ]);
 }
 
 int main() {
   int n = 4;
-  for (jlist<int> p : permutations([1..n]).toArray())
+  for (List<int> p : permutations([1..n]).toArray())
     printIntList(p);
   return 0;
 }

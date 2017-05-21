@@ -46,8 +46,6 @@ ClassFieldTemplate.    ClassItem ::= Ident "<" [TypeTemplate]">" [Ident] ";" ;
 
 ClassMethod. ClassItem ::= FnDef ;
 
---ClassMethod.        ClassItem ::= FnDef ;
-
 separator ClassItem "" ;
 
 -- Templates -----------------------------------------------
@@ -123,8 +121,6 @@ Array.    Type ::= TypeTemplate "[]" ;
 internal
 Pointer.  Type ::= Type ; -- if I replace Type with TypeTemplate compilation does not halt in ghc-8.0.* but it halts in 7.10.3. wtf
 
-List.     Type ::= "jlist" "<" TypeTemplate ">" ;
-
 CustomTy. Type ::= Ident ;
 
 -- Expressions ---------------------------------------------
@@ -151,7 +147,7 @@ ELitFalse.   Expr7     ::= "false" ;
 
 ENew.        Expr7     ::= "new" TypeTemplate ;
 
-ENullPtr.    Expr7     ::= "(" Type ")null" ;
+ENullPtr.    Expr7     ::= "(" TypeTemplate ")null" ;
 
 ESelf.       Expr7     ::= "self" ;
 

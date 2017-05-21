@@ -37,9 +37,9 @@ newtype ConcreteType = Concrete { unConcrete :: TypeTemplate }
 expandTemplates :: MonadError Error m => Program -> m Program
 expandTemplates p@(Prog ds) = do
   let tenv@TEnv{..} = buildTEnv p
-      concr = [ (i, contys) | a <- Map.elems _templateDeps
+      concr = [ (i, concretetys) | a <- Map.elems _templateDeps
                 , (i, setty) <- Map.assocs a
-                , contys <- mapMaybe (mapM (mkConcreteMay known)) (Set.toList setty) ]
+                , concretetys <- mapMaybe (mapM (mkConcreteMay known)) (Set.toList setty) ]
       known = Map.keysSet _tdefsTable
       subTemplatesMay TemplateDef{} = Nothing
       subTemplatesMay x@NoTemplateDef{} = Just (subTemplatesByIdents known x)
@@ -92,27 +92,67 @@ subTypeVars (TemplateDef vars def) tys =
 subTypeVars _ _ = error "not a template definition"
 
 
+-- subTemplatesByIdentsOld :: Set Ident -> TopDef -> TopDef
+-- subTemplatesByIdentsOld known def = undefined $
+--   let subsTempl t
+--         | Template i ts <- t =
+--             NoTemplate (CustomTy (qualifyIdent i (conc ts)))
+--         | otherwise = t
+--       subsAppTempl e
+--         | EAppTemplate i ts args <- e = EApp (qualifyIdent i (conc ts)) args
+--         | otherwise = e
+--       subsFnRetTempl f
+--         | FunDefTemplate ret tyvars fun args b <- f =
+--             FunDef (CustomTy (qualifyIdent ret (map (mkConcrete known) tyvars))) fun args b
+--         | otherwise = f
+--       subsFieldTemplate f
+--         | ClassFieldTemplate iden tys fs <- f =
+--             ClassField (CustomTy (qualifyIdent iden (map (mkConcrete known)tys))) fs
+--         | otherwise = f
+--       conc = map (mkConcrete known)
+--       transFun :: Biplate from to => (to -> to) -> from -> from
+--       transFun = transformBi
+--   in transFun subsTempl
+--      (transFun subsAppTempl
+--       (transFun subsFieldTemplate
+--        (transFun subsFnRetTempl def)))
+
+-- top down recursion, use descendBi
 subTemplatesByIdents :: Set Ident -> TopDef -> TopDef
 subTemplatesByIdents known def =
-  let subsTempl t
-        | Template i ts <- t =
-            NoTemplate (CustomTy (qualifyIdent i (conc ts)))
-        | otherwise = t
-      subsAppTempl e
-        | EAppTemplate i ts args <- e = EApp (qualifyIdent i (conc ts)) args
-        | otherwise = e
-      subsFnRetTempl f
-        | FunDefTemplate ret tyvars fun args b <- f =
-            FunDef (CustomTy (qualifyIdent ret (map (mkConcrete known) tyvars))) fun args b
-        | otherwise = f
-      conc = map (mkConcrete known)
-  in transformBi subsTempl
-     (transformBi subsAppTempl
-      (transformBi subsFnRetTempl def))
+  let
+    subsTempl :: TypeTemplate -> TypeTemplate
+    subsTempl t
+      | Template i ts <- t =
+          NoTemplate (CustomTy (qualifyIdent i (conc ts)))
+      | NoTemplate ty <- t = NoTemplate $ descendBi subsTempl ty
+      | otherwise = t
+    subsAppTempl :: Expr -> Expr
+    subsAppTempl e
+      | EAppTemplate i ts args <- e = EApp (qualifyIdent i (conc ts)) args
+      | otherwise = e
+    subsFnRetTempl :: FnDef -> FnDef
+    subsFnRetTempl f
+      | FunDefTemplate ret tyvars fun args b <- f =
+          FunDef (CustomTy (qualifyIdent ret (map (mkConcrete known) tyvars))) fun args b
+      | otherwise = f
+    subsFieldTemplate :: ClassItem -> ClassItem
+    subsFieldTemplate f
+      | ClassFieldTemplate iden tys fs <- f =
+          ClassField (CustomTy (qualifyIdent iden (map (mkConcrete known) tys))) fs
+      | otherwise = f
+    conc = map (mkConcrete known)
+    -- transFun :: Biplate from to => (to -> to) -> from -> from
+    -- transFun = transformBi
+  in descendBi subsTempl
+     (descendBi subsAppTempl
+      (descendBi subsFieldTemplate
+       (descendBi subsFnRetTempl def)))
 
 
 qualifyIdent :: Ident -> [ConcreteType] -> Ident
-qualifyIdent (Ident s) ctys = Ident (s ++ "." ++ intercalate "$" (map typeToIdentStr tys))
+qualifyIdent (Ident s) ctys =
+  Ident (s ++ "." ++ intercalate "$" (map typeToIdentStr tys))
   where tys = map unConcrete ctys
 
 buildTEnv :: Program -> TEnv
@@ -122,7 +162,7 @@ buildTEnv p =
     _templateDeps = buildTemplateDeps p
     _tdefsTable = buildDefMap p
 
-
+ 
 -- Map fun/class/struct (Map fun/class/struct (Set [Type]))
 buildTemplateDeps :: Program -> Map Ident (Map Ident (Set [TypeTemplate]))
 buildTemplateDeps p = foldr addInstance mempty . findTemplates <$> buildDefMap p
@@ -171,7 +211,9 @@ expandTrans (i, ts) = do
 
 -- | Replace with mkConcrete = const Concrete after debugging.
 mkConcrete :: Set Ident -> TypeTemplate -> ConcreteType
-mkConcrete defs = fromMaybe (error "not a concrete type") . mkConcreteMay defs
+mkConcrete defs t = fromMaybe (error $ "not a concrete type: " ++ show t
+                                ++ "\nKnown types: " ++ show defs)
+                    . mkConcreteMay defs $ t
 
 mkConcreteMay :: Set Ident -> TypeTemplate -> Maybe ConcreteType
 mkConcreteMay defs ty

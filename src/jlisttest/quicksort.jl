@@ -1,5 +1,5 @@
-void printIntList(jlist<int> l) {
-  jlist<int> it = l.iterator();
+void printIntList(List<int> l) {
+  List<int> it = l.iterator();
   printString_("[");
   while (!it.empty()) {
     printInt_(it.pop());
@@ -8,10 +8,10 @@ void printIntList(jlist<int> l) {
   printString("]");
 }
 
-jlist<int> qsort(jlist<int> nums) {
+List:<int> qsort(List<int> nums) {
   if (nums.length() > 1) {
     int piv = nums.pop();
-    jlist<int> small, big;
+    List<int> small, big;
     small = [ int : x | int x <- nums, if x < piv ] ;
     big = [ int : x | int x <- nums, if x >= piv ] ;
     small = qsort(small);
@@ -24,7 +24,7 @@ jlist<int> qsort(jlist<int> nums) {
 }
 
 int main() {
-  jlist<int> nums = <int>[4,4,5,0,32,8,6,3,54] ;
+  List<int> nums = <int>[4,4,5,0,32,8,6,3,54] ;
   printIntList(nums);
   nums = qsort(nums);
   printIntList(nums);
