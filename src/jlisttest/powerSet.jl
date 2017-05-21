@@ -29,9 +29,10 @@ void printSets(List<List<int>> p) {
 }
 
 int main() {
-  List<int> l = [1..5];
+  int n = 5;
+  List<int> l = [1..n];
   List<List<int>> p = powerSet:<int>(l);
-  printInt(p.length());
+  printString_("size: "); printInt(p.length());
   printSets(p);
   return 0;
 }

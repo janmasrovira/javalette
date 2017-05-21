@@ -1,5 +1,5 @@
-void printIntList(jlist<int> l) {
-  jlist<int> it = l.iterator();
+void printIntList(List<int> l) {
+  List<int> it = l.iterator();
   printString_("[");
   while (!it.empty()) {
     printInt_(it.pop());
@@ -10,11 +10,11 @@ void printIntList(jlist<int> l) {
 
 
 int main() {
-  jlist<int> primes = <int>[ ];
+  List<int> primes = <int>[ ];
   int n = 2;
   while (n < 50) {
     boolean b = true;
-    jlist<int> it = primes.iterator();
+    List<int> it = primes.iterator();
     while (b && !it.empty() && it.head()*it.head() <= n)
       b = n%it.pop() != 0;
     if (b) primes.append(n);

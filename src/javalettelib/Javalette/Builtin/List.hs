@@ -25,12 +25,10 @@ desugarLists = transformBi subs
     subs (EListLit tyelem elems) =
       EBlockDecl (listType tyelem) varId $ Block $
       Ass (LhsIdent varId) (ENew (listType tyelem))
-      : [SExp $ EMethodCall (EVar varId) appendIdent [ele] | ele <- elems]
+      : [SExp $ EMethodCall (EVar varId) consIdent [ele] | ele <- reverse elems]
       -- foldr staticCons (ENew (NoTemplate (List (NoTemplate tyelem)))) elems
       where
         varId = Ident "lst.lit"
-        -- staticCons :: Expr -> Expr -> Expr
-        -- staticCons ele acc = EApp staticConsIdent [acc, ele]
     subs (EEnum ini end) = EApp staticEnumIdent [ini, end]
     subs (EListCompr tyelem expr lss) =
       EBlockDecl (listType tyelem) listVarIdent (
@@ -91,6 +89,9 @@ iteratorIdent = Ident "iterator"
 
 popIdent :: Ident
 popIdent = Ident "pop"
+
+consIdent :: Ident
+consIdent = Ident "cons"
 
 appendIdent :: Ident
 appendIdent = Ident "append"

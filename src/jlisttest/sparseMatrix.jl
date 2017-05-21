@@ -27,23 +27,24 @@ Pair:<A, B> newPair(A a, B b) {
 void printPair(Pair<int,int> p) {
   printString_("(");
   printInt_(p.getFst());
-  printString_(", ");
+  printString_(": ");
   printInt_(p.getSnd());
   printString_(")");
 }
 
-List:<Pair<int,int>>[] sparseArray(int[][] a) {
-  List<Pair<int,int>>[] s = new List<Pair<int,int>>[a.length];
+template<T>
+List:<Pair<int,T>>[] sparseArray(T[][] a) {
+  List<Pair<int,T>>[] s = new List<Pair<int,T>>[a.length];
   int i = 0;
   while (i < a.length) {
     int j = a[0].length - 1;
-    s[i] = new List<Pair<int,int>>;
+    s[i] = new List<Pair<int,T>>;
     while (j >= 0) {
       if (a[i][j] != 0) {
-        Pair<int,int> p = new Pair<int,int>;
+        Pair<int,T> p = new Pair<int,T>;
         p.setFst(j);
         p.setSnd(a[i][j]);
-        List<Pair<int,int>> si = s[i];
+        List<Pair<int,T>> si = s[i];
         si.cons(p);
       }
       j--;
@@ -80,6 +81,6 @@ int main() {
   a[18][90] = 1;
   a[79][0] = 5;
   a[79][99] = 9;
-  printSparseArray(sparseArray(a));
+  printSparseArray(sparseArray:<int>(a));
   return 0;
 }

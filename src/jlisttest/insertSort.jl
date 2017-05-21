@@ -25,7 +25,8 @@ void insertsort(List<T> l) {
 
 int main() {
   List<double> lst = <double>[2.4, 3.0, 0.1, 7.5, 5.9, 5.2, 9.7, 4.3];
+  printString_("unsorted: "); printDoubleList(lst);
  insertsort:<double>(lst);
-  printDoubleList(lst);
+  printString_("sorted:   "); printDoubleList(lst);
   return 0;
 }

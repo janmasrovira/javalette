@@ -4,7 +4,7 @@
 #+LATEX_HEADER: \usepackage[margin=3cm]{geometry}
 #+LATEX_HEADER: \usepackage[document]{ragged2e}
 
-#+TITLE: Javalette, part A
+#+TITLE: Javalette, part C
 #+SUBTITLE: Compiler Construction, Chalmers
 #+OPTIONS: email:t
 #+DATE: \today
@@ -37,3 +37,154 @@
   The following extensions have been implemented and added to the language:
   1. Arrays.
   2. Multidimensional arrays.
+  3. Pointers and structs.
+  4. Objects 1.
+  5. Polymorphic builtin list type.
+  6. List comprehension syntax.
+  7. Block expressions.
+  8. Template definitions.
+** The =List= class
+   Add polymorphic lists as a new built-in type of Javalette.
+
+   Internally the list are represented as a simply linked list.
+
+   A list =List<T> l= with =n= elements has the following predefined methods:
+
+   1. $\mathcal{O}(n)$ =int l.length()= returns the number of elements in the list.
+   2. $\mathcal{O}(1)$ =void l.cons(T x)= appends an element to the beginning of the list.
+   3. $\mathcal{O}(n)$ =void l.append(T x)= appends an element to the end of the list.
+   4. $\mathcal{O}(1)$ =T l.head()= returns the first element of the list.
+   5. $\mathcal{O}(1)$ =T l.pop()= returns and removes the first element of the list.
+   6. $\mathcal{O}(1)$ =void l.vpop()= same as =pop()= but void.
+   7. $\mathcal{O}(n)$ =void l.at(int ix)= returns the element at the given position.
+   8. $\mathcal{O}(n)$ =void l.set(int ix, T x)= replaces the element at the given position.
+   9. $\mathcal{O}(n)$ =void l.remove(int ix)= returns and removes the element at
+      the given position.
+   10. $\mathcal{O}(n)$ =void l.insert(int ix)= inserts an element at the
+       specified position.
+   11. $\mathcal{O}(n)$ =void l.concat(List<T> h)= appends =h= to the end of the
+       list. Note that the complexity does not depend on the length of =h=.
+   12. $\mathcal{O}(n)$ =List<T> shallowCopy()= returns a copy of the list.
+   13. $\mathcal{O}(1)$ =List<T> iterator()= returns a new list with the same
+       internal pointer.
+   14. $\mathcal{O}(n)$ =T[] toArray()= stores the list to a new array.
+
+   Creating a new list can be done in the following ways:
+   1. =List<T> l = <T>[ t1, t2, t3, .. ];=
+   2. =List<T> l = new List<T>;= This is equivalent to =<T>[ ]=;
+   3. =List<int> l = [1..99];= Only for integers.
+
+** List comprehensions
+   List comprehensions are syntax sugar for the =List<T>= class and allow the user
+   to create lists in a more user friendly way.
+   #+BEGIN_EXAMPLE
+   List<int> var = [ int : 3*x | int i <- <int>[2, 3], int j <- <int>[3, 4]
+                              , int x = i + j, if x%2 == 0 ]
+   #+END_EXAMPLE
+   Note that there are three kinds of statements in a list comprehension:
+   1. Generator: =type var <- list<type>=.
+   2. Binding: =type var = expr=.
+   3. Guard: =if expr=. Where the expression has boolean type.
+
+   The base expression must be annotated with its type: =type : expr=.
+
+   See the function =permutations= in =permutations.jl= as a usage example.
+** Block expressions
+   A block expression allows the execution of statements within an expression.
+   It has the following syntax:
+   #+BEGIN_EXAMPLE
+   with type var {
+     stmt1;
+     stmt1;
+     ..
+   }
+   #+END_EXAMPLE
+   It returns the value of =var= after executing the statements in the block.
+
+   It is also possible to use a block expression with an already defined variable like so:
+   #+BEGIN_EXAMPLE
+   type var = .. ;
+   with var {
+     ..
+   }
+   #+END_EXAMPLE
+
+   I introduced them because they were useful for desugaring list comprehensions.
+   For instance, the statement =var = <int>[1, 3, 6]= gets translated into:
+   #+BEGIN_EXAMPLE
+   var = with List<int> tmp {
+     List<int> tmp = new List<int>;
+     tmp.cons(6);
+     tmp.cons(3);
+     tmp.cons(1);
+   }
+   #+END_EXAMPLE
+** Templates
+   Templates are used to define polymorphic classes and functions. Are specially
+   useful for container-like classes or algorithms that don't inspect the elements.
+
+   Template definitions are supported for classes without inheritance (with no
+   super class) and for top level functions. They are not supported for structs.
+
+   Template definitions are preceded by =template <A, B, ..>=. Then, =A, B, ..=
+   are type variables which can be used within the definition as if they were
+   types.
+
+   For example, if we want to define the polymorphic class =Pair=, we can write:
+   #+BEGIN_EXAMPLE
+   template<A, B> class Pair {
+     A fst;
+     B snd;
+     A getFst() {return fst;}
+     B getSnd() {return snd;}
+     void setSnd(B b) {snd = b;}
+     void setFst(A a) {fst = a;}
+   }
+   #+END_EXAMPLE
+
+   And then we can make an instance like so:
+   #+BEGIN_EXAMPLE
+   Pair<int, double> p = new Pair<int, double>;
+   p.setFst(12); p.setSnd(4.7);
+   #+END_EXAMPLE
+
+   A polymorphic top level function is defined as follows:
+   #+BEGIN_EXAMPLE
+   template<A, B> Pair:<A, B> mkPair(A a, B b) {
+     Pair<A, B> p = new Pair<A, B>;
+     p.setFst(a); p.setSnd(b);
+     return p;
+   }
+   #+END_EXAMPLE
+   The syntax is a bit tricky. When the returning type of a function is a
+   template instance, the first opening angle bracket must be preceded with a
+   colon. In other words, in the returning type we write =Pair:<A, B>= instead
+   of =Pair<A, B>=. I couldn't get it to parse correctly without this twist.
+
+   When calling a polymorphic function we need a colon too. And we must also
+   specify the types as well. Note the function call =mkPair:<int, T>(i, ai)=.
+   #+BEGIN_EXAMPLE
+  template <T> Pair:<int, T>[] enumerate(T[] a) {
+    Pair<int, T>[] enum = new Pair<int, T>[a.length];
+    int i = 0;
+    for (T ai : a) {
+      enum[i] = mkPair:<int, T>(i, ai);
+      i++;
+    }
+    return enum;
+  }
+   #+END_EXAMPLE
+*** Builtin lists internally
+    They are just a template definition that gets appended to every compiled program.
+* Testing
+   I have written some algorithms that showcase the features of my extensions:
+   - Finding prime numbers.
+   - Insertion sort.
+   - Quicksort.
+   - Sparse matrix.
+   - Power set.
+   - Cartesian product.
+   - Permutations.
+   - Enumerate an array.
+   - Aliasing (not an algorithm, but a useful test case to show when aliasing
+     can happen).

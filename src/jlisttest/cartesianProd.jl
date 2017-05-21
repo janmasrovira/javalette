@@ -59,13 +59,8 @@ void printPairs(Pair<int,int>[] ps) {
 }
 
 int main() {
-  int[] as = new int[3];
-  as[0]= 1;
-  as[1]= 3;
-  as[2]= 7;
-  int[] bs = new int[2];
-  bs[0]=12;
-  bs[1]=9;
+  int[] as = <int>[1, 4, 5, 7].toArray();
+  int[] bs = <int>[2, 12, 9].toArray();
   Pair<int,int>[] prod = cartesianProd:<int,int>(as, bs);
   printPairs(prod);
   return 0;

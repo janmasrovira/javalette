@@ -200,7 +200,7 @@ expandTrans (i, ts) = do
       replaceVar t@(NoTemplate (CustomTy tyvar))
         | Just (unConcrete -> ct) <- Map.lookup tyvar varAssigs = return ct
         | isConcrete knownCTys t = return t
-        | otherwise = errTemplate "unbound type variable"
+        | otherwise = errTemplate $ "unbound type variable: " ++ show tyvar
       replaceVar a = return a
     deps <- fromMaybeM (errTemplate "no deps")
       (Map.lookup i <$> asks _templateDeps)

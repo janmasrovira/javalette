@@ -8,14 +8,16 @@ void printIntList(List<int> l) {
   printString("]");
 }
 
-List:<int> qsort(List<int> nums) {
+// T \in {int, double}
+template <T>
+List:<T> qsort(List<T> nums) {
   if (nums.length() > 1) {
-    int piv = nums.pop();
-    List<int> small, big;
-    small = [ int : x | int x <- nums, if x < piv ] ;
-    big = [ int : x | int x <- nums, if x >= piv ] ;
-    small = qsort(small);
-    big = qsort(big);
+    T piv = nums.pop();
+    List<T> small, big;
+    small = [ T : x | T x <- nums, if x < piv ] ;
+    big = [ T : x | T x <- nums, if x >= piv ] ;
+    small = qsort:<T>(small);
+    big = qsort:<T>(big);
     big.cons(piv);
     small.concat(big);
     return small;
@@ -25,8 +27,8 @@ List:<int> qsort(List<int> nums) {
 
 int main() {
   List<int> nums = <int>[4,4,5,0,32,8,6,3,54] ;
-  printIntList(nums);
-  nums = qsort(nums);
-  printIntList(nums);
+  printString_("unsorted: "); printIntList(nums);
+  nums = qsort:<int>(nums);
+  printString_("sorted:   "); printIntList(nums);
   return 0;
 }
