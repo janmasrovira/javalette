@@ -92,31 +92,6 @@ subTypeVars (TemplateDef vars def) tys =
 subTypeVars _ _ = error "not a template definition"
 
 
--- subTemplatesByIdentsOld :: Set Ident -> TopDef -> TopDef
--- subTemplatesByIdentsOld known def = undefined $
---   let subsTempl t
---         | Template i ts <- t =
---             NoTemplate (CustomTy (qualifyIdent i (conc ts)))
---         | otherwise = t
---       subsAppTempl e
---         | EAppTemplate i ts args <- e = EApp (qualifyIdent i (conc ts)) args
---         | otherwise = e
---       subsFnRetTempl f
---         | FunDefTemplate ret tyvars fun args b <- f =
---             FunDef (CustomTy (qualifyIdent ret (map (mkConcrete known) tyvars))) fun args b
---         | otherwise = f
---       subsFieldTemplate f
---         | ClassFieldTemplate iden tys fs <- f =
---             ClassField (CustomTy (qualifyIdent iden (map (mkConcrete known)tys))) fs
---         | otherwise = f
---       conc = map (mkConcrete known)
---       transFun :: Biplate from to => (to -> to) -> from -> from
---       transFun = transformBi
---   in transFun subsTempl
---      (transFun subsAppTempl
---       (transFun subsFieldTemplate
---        (transFun subsFnRetTempl def)))
-
 -- top down recursion, use descendBi
 subTemplatesByIdents :: Set Ident -> TopDef -> TopDef
 subTemplatesByIdents known def =
