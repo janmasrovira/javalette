@@ -68,7 +68,7 @@ typeSignature = snd . funSignature
 isPointerType :: Type -> Bool
 isPointerType = isJust . unPointerType
 
-unPointerType :: Type -> Maybe Type
+unPointerType :: Type -> Maybe TypeTemplate
 unPointerType (Pointer t) = Just t
 unPointerType _           = Nothing
 
@@ -120,7 +120,7 @@ typeToIdentStr tt = case tt of
     CustomTy (Ident i) -> i
     Bool               -> "boolean"
     Array t            -> "array." ++ typeToIdentStr t
-    Pointer t          -> parens (typeToIdentStr (NoTemplate t)) ++ "*";
+    Pointer t          -> llvmparens (typeToIdentStr t) ++ "*";
     _                  -> error "typetoident"
   where llvmparens str = "$." ++ str ++ ".$"
         llvmCommaSep = intercalate ".."
@@ -164,7 +164,7 @@ buildTypedefsTable (Prog (noTemplateDefs -> ds)) = foldM addTypedef mempty ds
       case def of
         TypeDef realty alias -> do
           when (alias == realty) (errGeneric "typedef loop")
-          case insertLookup alias (Pointer (CustomTy realty)) tbl of
+          case insertLookup alias (Pointer (NoTemplate (CustomTy realty))) tbl of
             (Nothing, t') -> return t'
             _             -> errGeneric "duplicated alias definition"
         _ -> return tbl
@@ -191,7 +191,7 @@ substObjTypesToPointers tbl = transformBi unmarknew . rewriteBi unmarkty . rewri
     putmark (Ident i) = Ident (xxx ++ i)
     unmarkty ty
       | CustomTy (Ident i) <- ty, xxx == take (length xxx) i =
-          Just (Pointer (CustomTy (Ident (drop (length xxx) i))))
+          Just (Pointer (NoTemplate (CustomTy (Ident (drop (length xxx) i)))))
       | otherwise = Nothing
 
 buildDefsTable :: MonadError Error m => Program -> m DefsTable

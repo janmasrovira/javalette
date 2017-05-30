@@ -123,8 +123,7 @@ String.   Type ::= "string" ;
 Array.    Type ::= TypeTemplate "[]" ;
 
 internal
-Pointer.  Type ::= Type ; -- if I replace Type with TypeTemplate compilation does not halt in ghc-8.0.* but it halts in 7.10.3. wtf
-
+Pointer.  Type ::= TypeTemplate ;
 CustomTy. Type ::= Ident ;
 
 -- Expressions ---------------------------------------------

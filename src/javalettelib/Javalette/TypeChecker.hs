@@ -92,10 +92,8 @@ varLookup = do
 checkProgram :: MonadError Error m => Program -> m (DefsTable, CheckedProgram)
 checkProgram p0 = do
   p1@(Prog ds) <-
-    return
-    >=> return . builtinListsTransform
+    return . builtinListsTransform
     >=> expandTemplates
-    -- >=> (\p -> traceM ("expanded program: " ++ show p) >> return p)
     >=> substAliasProg
     >=> subsObjTypesToPointersProg
     $ p0
@@ -318,7 +316,7 @@ lookupLhsType structs vl lhs = case lhs of
   LhsPtr var field -> do
     varty <- lookupLhsType structs vl (LhsIdent var)
     case varty of
-      Pointer (CustomTy struct) -> lookupStructFieldType structs struct field
+      Pointer (NoTemplate (CustomTy struct)) -> lookupStructFieldType structs struct field
       t                         -> errNoPointer Nothing t
 
 lookupIxArrayType :: (MonadError Error m) => VarLookup -> Ident -> [a] -> m Type
@@ -353,7 +351,7 @@ inferExpr_ e' = case e' of
   ENullPtr (noTemplate -> ty) -> case ty of
     Pointer{} -> return (type_ ty)
     _         -> errNoPointer (Just e') ty
-  ENew (noTemplate -> ty) -> return (type_ (Pointer ty))
+  ENew (noTemplate -> ty) -> return (type_ (Pointer (NoTemplate ty)))
   EVar var -> do
     vl <- asks _varlookup
     type_ <$> lookupVarType vl var
@@ -396,26 +394,26 @@ inferExpr_ e' = case e' of
     ce@(TypedExpr (te, _)) <- inferExpr_ e
     structs <- asks (_structTable . _defsTable . _methodCtx . _methodBodyCtx)
     case te of
-      Pointer (CustomTy structName) -> do
+      Pointer (NoTemplate (CustomTy structName)) -> do
         fiety <- lookupStructFieldType structs structName field
         return (TypedExpr (fiety, EDeref (typedExpr ce) field))
       _ -> errWrongType e' "The type of the expression should be a pointer to a struct"
   EMethodCall callee fun eargs -> do
     ccallee@(TypedExpr (ptrty, _)) <- inferExpr_ callee
     case ptrty of
-      Pointer (CustomTy className) -> do
+      Pointer (NoTemplate (CustomTy className)) -> do
         classTable <- asks (_classTable . _defsTable . _methodCtx . _methodBodyCtx)
         (methodsclass, (retty, tyargs)) <- lookupClassMethod classTable className fun
         unless (length eargs == length tyargs) (errGeneric "wrong number of arguments")
         args <- zipWithM checkExpr tyargs eargs
-        let supertype = Pointer (CustomTy methodsclass)
+        let supertype = Pointer (NoTemplate (CustomTy methodsclass))
         castedcallee <- castMaybe supertype ccallee
         return (TypedExpr (retty, EMethodCall (typedExpr castedcallee) fun args))
       _ -> errGeneric $ "expected a reference to an object: " ++ show e'
   ESelf -> do
     className <- asks (_class . _methodCtx . _methodBodyCtx)
       >>= maybe (errGeneric "use of self outside of a class") return
-    return (type_ (Pointer (CustomTy className)))
+    return (type_ (Pointer (NoTemplate (CustomTy className))))
   EBlockDecl ty var (Block ss) -> withNewLevel $ do
     addVar_expr (noTemplate ty) var
     bodyctx <- asks _methodBodyCtx
@@ -490,12 +488,12 @@ lookupClassMethod t cl meth = case Map.lookup cl t of
 (>==) :: MonadReader ExprCtx m => Type -> Type -> m Bool
 a >== b
   | a == b = return True
-  | Pointer (CustomTy ra) <- a
-  , Pointer (CustomTy rb) <- b = do
+  | Pointer (NoTemplate (CustomTy ra)) <- a
+  , Pointer (NoTemplate (CustomTy rb)) <- b = do
       mparentb <- (Map.lookup rb >=> _parent)
                   <$> asks (_classTable . _defsTable . _methodCtx . _methodBodyCtx)
       case mparentb of
-        Just parentb -> a >== Pointer (CustomTy parentb)
+        Just parentb -> a >== Pointer (NoTemplate (CustomTy parentb))
         _            -> return False
   | otherwise = return False
 

@@ -111,7 +111,7 @@ genClassMethod classname (FunDef (mapType -> t) (Ident fun) explicitargs (Block 
   define t (qualify (unIdent classname) fun) rargs blocks
   where allArgs = thisArg : explicitargs
         thisArg = selfArgument
-        selfArgument = Argument (NoTemplate (Pointer (CustomTy classname))) selfIdent
+        selfArgument = Argument (NoTemplate (Pointer (NoTemplate (CustomTy classname)))) selfIdent
 genClassMethod _ _ = error "template"
 
 selfIdent :: Ident
@@ -293,10 +293,9 @@ mapType ty = case ty of
   Void                         -> voidType
   Bool                         -> boolType
   String                       -> stringType
-  Array (go . noTemplate -> r) -> arrayOfType r
-  Pointer (go -> t)            -> IR.Pointer t
-  CustomTy ct                  -> IR.Declared (structTypeValue ct)
-  where go = mapType
+  Array (mapType . noTemplate -> r) -> arrayOfType r
+  Pointer (mapType . noTemplate -> t) -> IR.Pointer t
+  CustomTy ct                    -> IR.Declared (structTypeValue ct)
 
 stuctTypeName :: Ident -> Ident
 stuctTypeName (Ident i) = Ident i
