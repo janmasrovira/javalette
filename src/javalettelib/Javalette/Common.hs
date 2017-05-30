@@ -15,7 +15,6 @@ import           Data.Set                       (Set)
 import qualified Data.Set                       as Set
 import           Extra
 import           Javalette.Error
-import           Javalette.Error
 import           Javalette.Grammar.AbsJavalette
 
 type TypeSignature = (Type, [Type])
@@ -81,13 +80,6 @@ noTemplate :: TypeTemplate -> Type
 noTemplate t
   | (ty, Nothing) <- unTypeTemplate t = ty
   | otherwise = error "template found"
-
--- ignoreTemplateDef :: TopDef -> IdentDef
--- ignoreTemplateDef (NoTemplateDef d) = d
--- ignoreTemplateDef (TemplateDef _ d) = d
-
--- ignoreTemplateDefs :: [TopDef] -> [IdentDef]
--- ignoreTemplateDefs = map ignoreTemplateDef
 
 noTemplateDef :: TopDef -> IdentDef
 noTemplateDef (NoTemplateDef d) = d
@@ -262,20 +254,6 @@ buildDefMap (Prog ds) = foldr addTop mempty ds
 -- defined names, i.e. structs, classes and typedefs.
 isConcrete :: Set Ident -> TypeTemplate -> Bool
 isConcrete known ty = all (`Set.member`known) [ i | CustomTy i <- universeBi ty ]
-
--- isConcrete :: Set Ident -> Type -> Bool
--- isConcrete defs ty = case ty of
---   CustomTy t -> Set.member t defs
---   Pointer t  -> isConcrete defs t
---   Array t    -> isTTConcrete t
---   List t     -> isTTConcrete t
---   _          -> True
---   where
---     isTTConcrete t = case t of
---       NoTemplate x  -> isConcrete defs x
---       Template _ ts -> all (isConcrete defs) ts
-
-
 
 isClass :: DefsTable -> Ident -> Bool
 isClass defs i = Map.member i (_classTable defs)

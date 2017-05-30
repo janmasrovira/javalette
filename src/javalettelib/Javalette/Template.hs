@@ -7,11 +7,10 @@ module Javalette.Template (expandTemplates) where
 
 
 import           Control.Monad.Except
-import Data.List
-import           Control.Monad.Extra
 import           Control.Monad.Reader
 import           Control.Monad.State
 import           Data.Generics.Uniplate.Data
+import           Data.List
 import           Data.Map                       (Map)
 import qualified Data.Map                       as Map
 import           Data.Maybe
@@ -25,7 +24,7 @@ import           Safe.Exact
 
 
 data TEnv = TEnv {
-  _tdefsTable   :: Map Ident TopDef
+  _tdefsTable     :: Map Ident TopDef
   , _templateDeps :: Map Ident (Map Ident (Set [TypeTemplate]))
   }
 
@@ -41,7 +40,7 @@ expandTemplates p@(Prog ds) = do
                 , (i, setty) <- Map.assocs a
                 , concretetys <- mapMaybe (mapM (mkConcreteMay known)) (Set.toList setty) ]
       known = Map.keysSet _tdefsTable
-      subTemplatesMay TemplateDef{} = Nothing
+      subTemplatesMay TemplateDef{}     = Nothing
       subTemplatesMay x@NoTemplateDef{} = Just (subTemplatesByIdents known x)
       removeTemplates = mapMaybe subTemplatesMay
   insts <- flip runReaderT tenv (flip execStateT mempty (mapM_ expandTrans concr))
@@ -68,14 +67,14 @@ subTypeVars (TemplateDef vars def) tys =
       subsFnDef f
         | FunDef (CustomTy tyvar) fun args b <- f
         , Just (unConcrete -> ty) <- Map.lookup tyvar varAssigs = case ty of
-            NoTemplate ty -> FunDef ty fun args b
+            NoTemplate ty      -> FunDef ty fun args b
             Template i tys arr -> FunDefTemplate i tys arr fun args b
         | otherwise = f
       subsClassField :: ClassItem -> ClassItem
       subsClassField t
         | ClassField (CustomTy tyvar) fs <- t
         , Just (unConcrete -> ty) <- Map.lookup tyvar varAssigs = case ty of
-            NoTemplate ty -> ClassField ty fs
+            NoTemplate ty        -> ClassField ty fs
             Template i tvars arr -> ClassFieldTemplate i tvars arr fs
         | otherwise = t
   in NoTemplateDef $ case allSubs def of
@@ -117,8 +116,6 @@ subTemplatesByIdents known def =
           ClassField (arrayToks (qualifyIdent iden (map (mkConcrete known) tyvars)) arr) fs
       | otherwise = f
     conc = map (mkConcrete known)
-    -- transFun :: Biplate from to => (to -> to) -> from -> from
-    -- transFun = transformBi
   in descendBi subsTempl
      (transformBi subsAppTempl
       (transformBi subsFieldTemplate
