@@ -1,13 +1,8 @@
-{-# LANGUAGE ViewPatterns #-}
 module Javalette.Builtin.List (
   builtinListsTransform
   ) where
 
 import           Data.Generics.Uniplate.Data
-import           Data.Set                       (Set)
-import qualified Data.Set                       as Set
-import           Extra
-import           Javalette.Common
 import           Javalette.Grammar.AbsJavalette
 
 -- | This transformation should be applied before the preprocess.
@@ -58,20 +53,6 @@ desugarLists = transformBi subs
           itVarIdent = Ident "internal.it"
     subs e = e
 
--- collectListElemTypes :: Program -> Set Type
--- collectListElemTypes p =
---   Set.fromList $ [ noTemplate tyelem | EListLit tyelem _ <- universeBi p ] ++
---   -- [ Int | a@(EEnum _ _) <- universeBi p ] ++
---   [ error $ "enum: " ++ show a | a@(EEnum _ _) <- universeBi p ] ++
---   [ noTemplate tyelem | List tyelem <- universeBi p ]
-
--- substListTypes :: Program -> Program
--- substListTypes = rewriteBi subs
---   where
---     subs ty
---       | List (noTemplate -> tyelem) <- ty = Just (listType tyelem)
---       | otherwise = Nothing
-
 listType :: TypeTemplate -> TypeTemplate
 listType tyelem = Template listIdent [tyelem] []
 
@@ -95,13 +76,6 @@ consIdent = Ident "cons"
 
 appendIdent :: Ident
 appendIdent = Ident "append"
-
-
--- templateNodeIdent :: Type -> Ident
--- templateNodeIdent tyelem = Ident ("jlist.node." ++ typeToIdentStr tyelem)
-
-staticConsIdent :: Ident
-staticConsIdent = Ident "jlist.cons"
 
 staticEnumIdent :: Ident
 staticEnumIdent = Ident "jlist.enum"
