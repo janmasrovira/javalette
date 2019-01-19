@@ -367,11 +367,6 @@ storeToVarField ptrvar field val = do
   when (tyfield /= fst val) (error "field type != val type")
   store val ptr
 
-lookupFieldIx :: MonadReader (GlobalEnv a) m => Value -> String -> m (Int, Type)
-lookupFieldIx struct field = do
-  t <- lookupStruct struct
-  return $ lookupFieldIx0 t field
-
 lookupFieldIx0 :: [(Type, String)] -> String -> (Int, Type)
 lookupFieldIx0 fields field =
   let r = listToMaybe [ (ix, ty) | (ix, (ty, field')) <- zip [0..] fields, field' == field ]

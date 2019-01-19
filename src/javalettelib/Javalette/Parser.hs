@@ -5,7 +5,6 @@ module Javalette.Parser (
 
 import Javalette.Grammar.AbsJavalette
 import Javalette.Grammar.ErrM
-import Javalette.Grammar.LexJavalette
 import Javalette.Grammar.ParJavalette
 import Control.Monad.Except
 

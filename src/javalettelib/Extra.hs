@@ -3,7 +3,6 @@ module Extra where
 import           Control.Monad.Except
 import           Control.Monad.State
 import           Control.Monad.Writer
-import           Data.Either.Extra
 import           Data.List
 import           Data.List.Extra
 import           Data.Map             (Map)
