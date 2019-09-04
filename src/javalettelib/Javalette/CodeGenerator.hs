@@ -122,7 +122,8 @@ qualify a b = a ++ "." ++ b
 
 -- | args = [this, arg1, arg2...]
 genClassMethodArgsBody classname rett body args env = runCS $ (`runReaderT` env) $ do
-  argptrs@(thisval:_) <- replicateM numArgs (IR.LVar <$> label)
+  argptrs <- replicateM numArgs (IR.LVar <$> label)
+  let thisval = head argptrs
   hassuper <- readExtra (hasSuperClass classname)
   zipWithM_ declareArg args argptrs
   bindFields hassuper thisval (IR.Declared $ structTypeValue classname)
@@ -323,11 +324,15 @@ genVoidExp e = case e of
       rargs <- mapM genExp args
       callVoid fun rargs
 
+fromPointer :: IR.Type -> IR.Type
+fromPointer (IR.Pointer t) = t
+fromPointer _ = error "unexpected type"
+
 genMethodCall :: (MonadReader (GlobalEnv DefsTable) m, MonadState CS m) =>
      (IR.Type -> String -> [(IR.Type, IR.Value)] -> m b)
      -> Expr -> Ident -> [Expr] -> m b
 genMethodCall callfun eobj fun eargs = do
-      (IR.Pointer ty, ptr) <- genExp eobj
+      (ty, ptr) <- first fromPointer <$> genExp eobj
       explicitargs <- mapM genExp eargs
       classtable <- asksExtra _classTable
       let callingclass = classNameFromIRType ty

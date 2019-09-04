@@ -238,6 +238,10 @@ iniState = CS {
 entryLabel :: Label
 entryLabel = "entry"
 
+fromPointer :: Type -> Type
+fromPointer (Pointer t) = t
+fromPointer _ = error "unexpected type"
+
 label :: MonadState CS m => m Label
 label = do
   cs <- get
@@ -319,7 +323,8 @@ declareVar ty var = do
 
 insertVarToTable :: MonadState CS m => Type -> String -> Value -> m ()
 insertVarToTable ty var ptr = do
-  t:ts <- gets _varTable
+  tts <- gets _varTable
+  let t:ts = tts
   let t' = Map.insert var (ty, ptr) t
   modify $ \cs -> cs {_varTable = t':ts}
 
@@ -363,7 +368,7 @@ storeToVarField :: (MonadReader (GlobalEnv a) m, MonadState CS m)
   => String -> String -> (Type, Value) -> m ()
 storeToVarField ptrvar field val = do
   struct <- loadVar ptrvar
-  (Pointer tyfield, ptr) <- getFieldPtr struct field
+  (tyfield, ptr) <- first fromPointer <$> getFieldPtr struct field
   when (tyfield /= fst val) (error "field type != val type")
   store val ptr
 
@@ -385,7 +390,7 @@ getFieldPtr (tystructptr, structptr) field = case tystructptr of
 loadField :: (MonadState CS m, MonadReader (GlobalEnv a) m)
   => (Type, Value) -> String -> m (Type, Value)
 loadField struct@(_tystructptr, _structptr) field = do
-  (Pointer tyfield, ptr) <- getFieldPtr struct field
+  (tyfield, ptr) <- first fromPointer <$> getFieldPtr struct field
   load tyfield ptr
 
 loadVar :: MonadState CS m => String -> m (Type, Value)
@@ -395,7 +400,7 @@ loadVar var = do
 
 loadArrayElem :: MonadState CS m => (Type, Value) -> [(Type, Value)] -> m (Type, Value)
 loadArrayElem var is = do
-  (Pointer telem, ptrelem) <- getArrayElemPtr var is
+  (telem, ptrelem) <- first fromPointer <$> getArrayElemPtr var is
   load telem ptrelem
 
 storeArrayVarElem :: MonadState CS m => String -> [(Type, Value)] -> Value -> m ()
@@ -405,7 +410,7 @@ storeArrayVarElem var is val = do
 
 storeArrayElem :: MonadState CS m => (Type, Value) -> [(Type, Value)] -> Value -> m ()
 storeArrayElem tptr is val = do
-  (Pointer telem, ptrelem) <- getArrayElemPtr tptr is
+  (telem, ptrelem) <- first fromPointer <$> getArrayElemPtr tptr is
   store (telem, val) ptrelem
 
 
@@ -419,7 +424,7 @@ getArrayElemPtr arr is = case is of
   [] -> error "no dimensions"
   [ix] -> getElemPtrAt ix
   (ix:ixs) -> do
-      (Pointer tsubarr, ptrsubarr) <- getElemPtrAt ix
+      (tsubarr, ptrsubarr) <- first fromPointer <$> getElemPtrAt ix
       subarr <- load tsubarr ptrsubarr
       getArrayElemPtr subarr ixs
   where getElemPtrAt = getelementptrix arr 0 1
@@ -449,7 +454,7 @@ allocateArray tyarr (dim:ds) = do
     lcond <- label' "cond"
     lbody <- label' "body"
     lend <- label' "endwhile"
-    (Pointer tint, ptrix) <- alloca1 int64Type
+    (tint, ptrix) <- first fromPointer <$> alloca1 int64Type
     store (tint, IntLit 0) ptrix -- i = 0;
     br lcond
 

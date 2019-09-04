@@ -72,8 +72,9 @@ addVar_expr t0 var = do
 addVar :: (MonadReader DefsTable m, MonadState VarTable m, MonadError Error m)
   => Type -> Ident -> m ()
 addVar t var = do
-  vt@(vt0:_) <- get
-  let insertVar (vt0:vt) = put $ Map.insert var t vt0 : vt
+  vt <- get
+  let vt0 = head vt
+      insertVar (vt0:vt) = put $ Map.insert var t vt0 : vt
       insertVar _        = error "empty VarTable stack"
   case Map.lookup var vt0 of
     Nothing -> insertVar vt

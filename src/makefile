@@ -15,9 +15,15 @@ jlc=$(projRootDir)/$(jlcName)
 backend=-b LLVM
 extensions=-x arrays1 -x arrays2 -x pointers -x objects1
 hsFiles=$(shell find $(srcDir) -type f -name '*.hs')
-resolver=lts-8.8 # used for target 'test'
+resolver=lts-14.4 # used for target 'test'
 
 all: $(jlc) $(libDir)/runtime.bc $(docDir)/javalette.pdf
+
+.PHONY: setup
+setup:
+	stack install happy
+	stack install alex
+	stack install BNFC
 
 $(jlc): $(gramDir)/ParJavalette.hs $(gramDir)/LexJavalette.hs $(hsFiles) $(makeDir)/javalette.cabal
 	stack install --local-bin-path=$(projRootDir)

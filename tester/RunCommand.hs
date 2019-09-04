@@ -4,7 +4,7 @@ import System.Process
 import System.Exit
 import System.IO
 import Control.Concurrent
-import Data.Either
+import Data.Either hiding (fromLeft)
 
 type Pipe = Chan (Either Char ())
 
