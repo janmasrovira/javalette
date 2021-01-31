@@ -1,0 +1,7 @@
+cradle:
+  stack:
+    - path: "./javalettelib"
+      component: "javalette:lib"
+
+    - path: "./app/Main.hs"
+      component: "javalette:exe:jlc"

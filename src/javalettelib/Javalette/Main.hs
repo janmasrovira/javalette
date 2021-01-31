@@ -14,6 +14,7 @@ import System.IO
 import System.Process
 
 import Javalette.CodeGenerator
+import Javalette.Paths
 import LLVM.IR
 
 data CLIOpts = Opts {
@@ -78,17 +79,15 @@ main = do
 
 llvmCompileBc :: FilePath -> FilePath -> IO ()
 llvmCompileBc llc bcpath =
-  callProcess "llvm-as-3.8" [llc, "-o", bcpath]
+  callProcess llvm_as [llc, "-o", bcpath]
 
 llvmLinkRuntime :: FilePath -> FilePath -> IO ()
 llvmLinkRuntime bcpath linkedbc =
-  callProcess "llvm-link-3.8" [bcpath, runtimebc, "-o", linkedbc]
-  where
-    runtimebc = "/home/jan/projects/javalette/lib/runtime.bc"
+  callProcess llvm_link [bcpath, runtimebc, "-o", linkedbc]
 
 llvmCompile :: FilePath -> FilePath -> IO ()
 llvmCompile linkedbc exec = do
-  callProcess "llc-3.8" [linkedbc, "-filetype=obj", "-o", obj]
-  callProcess "gcc" [obj, "-o", exec]
+  callProcess llc [linkedbc, "-filetype=obj", "-o", obj]
+  callProcess "gcc" [obj, "-o", exec, "-no-pie"]
     where
       obj = replaceExtension linkedbc ".o"

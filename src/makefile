@@ -13,6 +13,10 @@ handinContents=src doc lib
 jlcName=jlc
 jlc=$(projRootDir)/$(jlcName)
 backend=-b LLVM
+# llvm-as=llvm-as-3.8
+# llc=llc-3.8
+llvm-as=llvm-as
+llc=llc
 extensions=-x arrays1 -x arrays2 -x pointers -x objects1
 hsFiles=$(shell find $(srcDir) -type f -name '*.hs')
 resolver=lts-14.4 # used for target 'test'
@@ -39,10 +43,10 @@ $(gramDir)/LexJavalette.hs: $(gramDir)/LexJavalette.x
 	alex -g $<
 
 $(libDir)/runtime.ll: $(libDir)/runtime.c
-	clang -S -emit-llvm $< -o $@
+	clang -S -emit-llvm $< -o $@ -fPIE
 
 $(libDir)/runtime.bc: $(libDir)/runtime.ll
-	llvm-as-3.8 $< -o $@
+	$(llvm-as) $< -o $@
 
 $(docDir)/javalette.pdf: $(docDir)/javalette.org
 	emacs $< --batch -f org-latex-export-to-pdf --kill
@@ -81,7 +85,7 @@ llvm:
 
 .PHONY: ass
 ass:
-	llvm-as-3.8 $(LL).ll -o $(LL).bc
-	llc-3.8 $(LL).bc -filetype=obj -o $(LL).o
+	$(llvm-as) $(LL).ll -o $(LL).bc
+	$(llc) $(Ll).bc -filetype=obj -o $(LL).o
 	g++ $(LL).o -o $(LL).x
 # ./$(LL).x

@@ -24,6 +24,7 @@ library
                        Javalette.Error
                        Javalette.Grammar.AbsJavalette
                        Javalette.Main
+                       Javalette.Paths
                        Javalette.TypeChecker
                        Javalette.Parser
                        LLVM.Gen
