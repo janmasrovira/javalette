@@ -23,7 +23,6 @@ import           Javalette.Common
 import           Javalette.Error
 import           Javalette.Grammar.AbsJavalette
 import           Javalette.Template
-import           Javalette.Template
 
 import           Debug.Trace
 
@@ -81,7 +80,7 @@ addVar t var = do
     Just _  -> errDupVarDef var
 
 isClass :: MonadReader DefsTable m => Ident -> m Bool
-isClass cl = Map.member cl <$> asks _classTable
+isClass cl = asks (Map.member cl . _classTable)
 
 -- | Create a function lookup from a table.
 varLookup :: MonadState VarTable m => m VarLookup
@@ -329,11 +328,11 @@ lookupIxArrayType vl var ixs = do
 lookupStructFieldType :: MonadError Error m => StructTable -> Ident -> Ident -> m Type
 lookupStructFieldType tbl struct field = do
   s <- lookupStruct tbl struct
-  fromMaybe (errFieldNotDef field) (return <$> Map.lookup field s)
+  maybe (errFieldNotDef field) return (Map.lookup field s)
 
 lookupStruct :: MonadError Error m => StructTable -> Ident -> m (Map Ident Type)
 lookupStruct t struct =
-  fromMaybe (errStructNotDef struct) (return <$> Map.lookup struct t)
+  maybe (errStructNotDef struct) return (Map.lookup struct t)
 
 arrayElementType :: Type -> Int -> Maybe Type
 arrayElementType tyarr dims = iteratekM dims unArrayType tyarr
@@ -366,11 +365,11 @@ inferExpr_ e' = case e' of
     unless (length tyargs == length args) (errGeneric "wrong number of arguments")
     cargs <- zipWithM checkExpr tyargs args
     return (TypedExpr (ret, EApp f cargs))
-  EMul e1 op e2 -> binNumOp (flip EMul op) (Right op) e1 e2
-  EAdd e1 op e2 -> binNumOp (flip EAdd op) (Left op) e1 e2
+  EMul e1 op e2 -> binNumOp (`EMul` op) (Right op) e1 e2
+  EAdd e1 op e2 -> binNumOp (`EAdd` op) (Left op) e1 e2
   Neg e -> unNumOp Neg (Ident "neg") e
   Not e -> unBoolOp Not (Ident "not") e
-  ERel e1 rel e2 -> binRel (flip ERel rel) (Ident (show rel)) e1 e2
+  ERel e1 rel e2 -> binRel (`ERel` rel) (Ident (show rel)) e1 e2
   EAnd e1 e2 -> binBoolOp EAnd (Ident "(&&)") e1 e2
   EOr e1 e2 -> binBoolOp EOr (Ident "(||)") e1 e2
   EField a f ->
@@ -491,8 +490,7 @@ a >== b
   | a == b = return True
   | Pointer (NoTemplate (CustomTy ra)) <- a
   , Pointer (NoTemplate (CustomTy rb)) <- b = do
-      mparentb <- (Map.lookup rb >=> _parent)
-                  <$> asks (_classTable . _defsTable . _methodCtx . _methodBodyCtx)
+      mparentb <- asks ((Map.lookup rb >=> _parent) . (_classTable . _defsTable . _methodCtx . _methodBodyCtx))
       case mparentb of
         Just parentb -> a >== Pointer (NoTemplate (CustomTy parentb))
         _            -> return False
