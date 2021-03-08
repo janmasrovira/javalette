@@ -222,7 +222,8 @@ bindField _ _ _ = error "wrong type"
 
 getStringPtr :: (MonadState CS m, MonadReader (GlobalEnv a) m) => String -> m (Type, Value)
 getStringPtr str = do
-  (arrTy, var) <- fromMaybe (error $ "did not find string " ++ str) . Map.lookup str <$> asks _strTable
+  -- (arrTy, var) <- fromMaybe (error $ "did not find string " ++ str) . Map.lookup str <$> asks _strTable
+  (arrTy, var) <- asks ((fromMaybe (error $ "did not find string " ++ str) . Map.lookup str) . _strTable)
   (stringType, ) <$> getelementptr arrTy var 0 0
 
 
@@ -464,7 +465,7 @@ allocateArray tyarr (dim:ds) = do
     brCond rc lbody lend
 
     startBlock lbody
-    fmap snd (allocateArray telem ds) >>= storeArrayElem newArr [rix] -- a[i] = new ...
+    allocateArray telem ds >>= storeArrayElem newArr [rix] . snd -- a[i] = new ...
     rix1 <- add (snd rix) (IntLit 1) -- i++;
     store (tint, rix1) ptrix
     br lcond

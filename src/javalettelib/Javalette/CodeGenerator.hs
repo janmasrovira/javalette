@@ -175,7 +175,7 @@ genStmts (s:ss) = case s of
   Decl ty items     -> gdecl ty items >> genStmts ss
   Ass  lhs e        -> gass lhs e >> genStmts ss
   Return e          -> gret e
-  Empty             -> return () >> genStmts ss
+  Empty             -> genStmts ss
   BStmt (Block b)   -> withScope (genStmts b) >> genStmts ss
   VReturn           -> retVoid
   Cond c t          -> gcond c t >> genStmts ss
