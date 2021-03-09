@@ -92,7 +92,8 @@ varLookup = do
 checkProgram :: MonadError Error m => Program -> m (DefsTable, CheckedProgram)
 checkProgram p0 = do
   p1@(Prog ds) <-
-    return . builtinListsTransform
+    return .
+    builtinListsTransform
     >=> expandTemplates
     >=> substAliasProg
     >=> subsObjTypesToPointersProg

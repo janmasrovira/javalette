@@ -7,12 +7,11 @@ import           Javalette.Grammar.AbsJavalette
 
 -- | This transformation should be applied before the preprocess.
 builtinListsTransform :: Program -> Program
-builtinListsTransform p0 = p2
+builtinListsTransform p0 = Prog ([templateNodeClassDef, templateListClassDef, templateStaticEnumDef] ++ ds1)
   where
     (Prog ds1) = desugarLists p0
-    p2 = Prog ([templateNodeClassDef, templateListClassDef, templateStaticEnumDef] ++ ds1)
 
--- -- | Apply before substituting types.
+-- | Apply before substituting types.
 desugarLists :: Program -> Program
 desugarLists = transformBi subs
   where
@@ -35,9 +34,9 @@ desugarLists = transformBi subs
             LGenerator tyvar var lst -> [
               Decl (listType tyvar) [Init itVarIdent (EMethodCall lst iteratorIdent [])]
               , While (Not (EMethodCall (EVar itVarIdent) emptyIdent []))
-                (BStmt $ Block $ [
+                (BStmt $ Block $
                     Decl tyvar [Init var (EMethodCall (EVar itVarIdent) popIdent [])]
-                    ] ++ desugarLStmts ss)
+                    : desugarLStmts ss)
               ]
             LDecl ty var val -> [
               BStmt $ Block (
@@ -48,7 +47,7 @@ desugarLists = transformBi subs
               Cond cond (BStmt (Block (desugarLStmts ss)))
               ]
           desugarLStmts [] =
-            [SExp (EMethodCall (EVar (listVarIdent)) appendIdent [expr])]
+            [SExp (EMethodCall (EVar listVarIdent) appendIdent [expr])]
           listVarIdent = Ident "internal.listcomp"
           itVarIdent = Ident "internal.it"
     subs e = e
