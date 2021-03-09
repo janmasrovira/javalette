@@ -162,8 +162,7 @@ checkClassDef :: forall m. (MonadReader DefsTable m, MonadError Error m) => Iden
 checkClassDef (ClassDef nm items) = do
   defs <- ask
   let ctx = MethodCtx { _class = Just name, _defsTable = defs }
-      fields = fromMaybe (error "internal: class not found")
-        (_fields <$> Map.lookup name (_classTable defs))
+      fields = maybe (error "internal: class not found") _fields (Map.lookup name (_classTable defs))
       chkItem :: ClassItem -> m ClassItem
       chkItem ci = case ci of
         m@ClassMethod{} -> funToMethod <$> runReaderT (checkFunDef' fields (methodToFun m)) ctx
