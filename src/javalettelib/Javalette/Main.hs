@@ -22,6 +22,7 @@ data CLIOpts = Opts {
   , _outName  :: Maybe String
   , _buildExe :: Bool
   , _debug    :: Bool
+  , _noBuiltinLists :: Bool
   }
 
 
@@ -37,7 +38,10 @@ optsInfo = Opts
     <> help "Output executable file")
   <*> switch (
     short 'd'
-    <> help "Show debug messages")
+    <> help "Show debug mesages")
+  <*> switch (
+    long "no-lists"
+    <> help "Do not include builtin lists")
 
 parOpts :: ParserInfo CLIOpts
 parOpts = info (optsInfo <**> helper)
@@ -58,7 +62,7 @@ main = do
   res <- parse <$> readFile _srcPath
   prog <- except jvlError return res
   when _debug (putStrLn "parsed Program" >> print prog)
-  (defstable, checkedProgram) <- except jvlErrorShow return (checkProgram prog)
+  (defstable, checkedProgram) <- except jvlErrorShow return (checkProgram _noBuiltinLists prog)
   let llcode = ppModule (codeGen defstable checkedProgram)
   writeFile llpath llcode
   when _debug (putStrLn llcode)

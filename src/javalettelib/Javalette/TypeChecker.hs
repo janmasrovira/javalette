@@ -89,11 +89,13 @@ varLookup = do
   return (`lookupMaps` vt)
 
 -- | Checks that a program is type-correct.
-checkProgram :: MonadError Error m => Program -> m (DefsTable, CheckedProgram)
-checkProgram p0 = do
+checkProgram :: MonadError Error m => Bool -- ^ If 'True', builtin lists are excluded.
+  -> Program -- ^ 'Program' to check.
+  -> m (DefsTable, CheckedProgram)
+checkProgram excludeLists p0 = do
   p1@(Prog ds) <-
     return .
-    builtinListsTransform
+    (if excludeLists then id else builtinListsTransform)
     >=> expandTemplates
     >=> substAliasProg
     >=> subsObjTypesToPointersProg
@@ -319,7 +321,7 @@ lookupLhsType structs vl lhs = case lhs of
       Pointer (NoTemplate (CustomTy struct)) -> lookupStructFieldType structs struct field
       t                         -> errNoPointer Nothing t
 
-lookupIxArrayType :: (MonadError Error m) => VarLookup -> Ident -> [a] -> m Type
+lookupIxArrayType :: MonadError Error m => VarLookup -> Ident -> [a] -> m Type
 lookupIxArrayType vl var ixs = do
   t <- lookupVarType vl var
   let it = iteratekM (length ixs) unArrayType t
