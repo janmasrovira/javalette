@@ -1,7 +1,6 @@
 template <A, B> class Pair {
   A fst;
   B snd;
-  Pair<A,B> next;
   void setFst(A a) {
     fst = a;
   }
