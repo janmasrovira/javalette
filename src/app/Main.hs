@@ -1,3 +1,6 @@
 module Main (main) where
 
-import Javalette.Main
+import qualified Javalette.Main as M
+
+main :: IO ()
+main = M.main

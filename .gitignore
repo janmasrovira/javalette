@@ -28,3 +28,4 @@ src/*.ll
 src/*.jl
 *.ll
 /src/stack.yaml.lock
+*.cabal

@@ -29,7 +29,7 @@ setup:
 	stack install alex
 	stack install BNFC
 
-$(jlc): $(gramDir)/ParJavalette.hs $(gramDir)/LexJavalette.hs $(hsFiles) $(makeDir)/javalette.cabal
+$(jlc): $(gramDir)/ParJavalette.hs $(gramDir)/LexJavalette.hs $(hsFiles) $(makeDir)/package.yaml
 	stack install --local-bin-path=$(projRootDir)
 
 $(gramDir)/ParJavalette.y $(gramDir)/LexJavalette.x: $(jvlDir)/Javalette.cf
