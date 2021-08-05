@@ -3,6 +3,9 @@
 ** Dependencies
    1. [[https://docs.haskellstack.org/en/stable/README/][stack]]
    2. [[http://bnfc.digitalgrammars.com/][BNFC]]
+   3. [[https://www.haskell.org/alex/][alex]]
+   4. [[https://www.haskell.org/happy/][happy]]
+   5. [[https://llvm.org/][LLVM]]
 ** Install
     Compile from source:
   #+BEGIN_EXAMPLE
