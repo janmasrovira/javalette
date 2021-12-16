@@ -1,6 +1,5 @@
 {-# LANGUAGE ExistentialQuantification #-}
 {-# LANGUAGE FlexibleContexts          #-}
-{-# LANGUAGE NamedFieldPuns            #-}
 {-# LANGUAGE RankNTypes                #-}
 {-# LANGUAGE RecordWildCards           #-}
 {-# LANGUAGE TupleSections             #-}
@@ -119,7 +118,7 @@ data CS = CS {
   , _blockTable        :: Map Label BlockBuilder
   , _currentBlockLabel :: Label
   , _nextBlockId       :: Int
-  , _varTable          :: [Map String (Type, Value)]
+  , _varTable          :: Map String (Type, Value)
   }
 
 data GlobalEnv a = GEnv {
@@ -233,7 +232,7 @@ iniState = CS {
   , _blockTable = Map.singleton entryLabel (BlockBuilder 0 [] Nothing)
   , _currentBlockLabel = entryLabel
   , _nextBlockId = 1
-  , _varTable = [mempty]
+  , _varTable = mempty
   }
 
 entryLabel :: Label
@@ -306,14 +305,10 @@ buildBlock (l, b@BlockBuilder{..})
 closeCurrentBlock :: MonadState CS m => Terminator -> m ()
 closeCurrentBlock = withCurrent . closeBlock
 
-pushScope :: MonadState CS m => m ()
-pushScope = modify $ \cs -> cs {_varTable = mempty:_varTable cs}
-
-popScope :: MonadState CS m => m ()
-popScope = modify $ \cs -> cs {_varTable = tail (_varTable cs)}
-
 withScope :: MonadState CS m => m a -> m a
-withScope ma = pushScope >> ma <* popScope
+withScope ma = do
+  s <- get
+  ma <* put s
 
 -- | Returns the pointer to the declared variable.
 declareVar :: MonadState CS m => Type -> String -> m (Type, Value)
@@ -324,10 +319,9 @@ declareVar ty var = do
 
 insertVarToTable :: MonadState CS m => Type -> String -> Value -> m ()
 insertVarToTable ty var ptr = do
-  tts <- gets _varTable
-  let t:ts = tts
+  t <- gets _varTable
   let t' = Map.insert var (ty, ptr) t
-  modify $ \cs -> cs {_varTable = t':ts}
+  modify $ \cs -> cs {_varTable = t'}
 
 -- | Brings a var into scope (the pointer must be already allocated).
 --
@@ -347,7 +341,7 @@ load retty ptr = (retty, ) <$> assign (Load retty (Pointer retty) ptr)
 
 lookupVar :: MonadState CS m => String -> m (Type, Value)
 lookupVar var = do
-  lu <- lookupMaps var <$> gets _varTable
+  lu <- Map.lookup var <$> gets _varTable
   case lu of
     Just r@(_tyVar, _ptr) -> return r
     _                     -> error $ "Variable " ++ var ++ " not declared"
