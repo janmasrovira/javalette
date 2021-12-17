@@ -218,13 +218,10 @@ bindField (Declared classtypeval) ptr (ix, (fieldty, name)) = do
   bringVar fieldty name fieldptr
 bindField _ _ _ = error "wrong type"
 
-
 getStringPtr :: (MonadState CS m, MonadReader (GlobalEnv a) m) => String -> m (Type, Value)
 getStringPtr str = do
-  -- (arrTy, var) <- fromMaybe (error $ "did not find string " ++ str) . Map.lookup str <$> asks _strTable
   (arrTy, var) <- asks ((fromMaybe (error $ "did not find string " ++ str) . Map.lookup str) . _strTable)
   (stringType, ) <$> getelementptr arrTy var 0 0
-
 
 iniState :: CS
 iniState = CS {
@@ -560,7 +557,7 @@ sizeof t
       | t == doubleType = 8
       | t == boolType = 1
       | isPointer t = 8
-      | Array _ _ <- t =  error "unknown size of array"
+      | Array _ _ <- t = error "unknown size of array"
       | otherwise = error $ "incomplete sizeof: " ++ show t
 
 isPointer :: Type -> Bool
