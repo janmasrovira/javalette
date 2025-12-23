@@ -6,6 +6,7 @@
 module Javalette.Common where
 
 import           Control.Monad.Except
+import           Control.Monad
 import           Data.Generics.Uniplate.Data
 import           Data.List
 import           Data.Map                       (Map)

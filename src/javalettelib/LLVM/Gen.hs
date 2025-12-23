@@ -94,6 +94,7 @@ module LLVM.Gen (
   , verbatim
   ) where
 
+import           Control.Monad
 import           Control.Monad.Reader
 import           Control.Monad.State
 import           Control.Monad.Writer
@@ -147,7 +148,7 @@ readExtra f = runReader f <$> askExtra
 
 -- | Lookup struct layout.
 lookupStruct :: MonadReader (GlobalEnv a) m => Value -> m [(Type, String)]
-lookupStruct struct = ($struct) <$> getLookupStruct
+lookupStruct struct = ($ struct) <$> getLookupStruct
 
 getLookupStruct :: MonadReader (GlobalEnv a) m => m (Value -> [(Type, String)])
 getLookupStruct = do
@@ -157,7 +158,7 @@ getLookupStruct = do
 
 lookupFun :: MonadReader (GlobalEnv a) m => String -> m (Type, [Type])
 lookupFun fun = do
-  r <- Map.lookup fun <$> asks _funTable
+  r <- asks (Map.lookup fun . _funTable)
   return $ fromMaybe (error ("function " ++ fun ++ " not defined")) r
 
 lookupRetType :: MonadReader (GlobalEnv a) m => String -> m Type
@@ -272,7 +273,7 @@ setCurrentBlock :: MonadState CS m => Label -> m ()
 setCurrentBlock l = modify $ \cs -> cs {_currentBlockLabel = l}
 
 getBlock :: MonadState CS m => Label -> m BlockBuilder
-getBlock l = fromJust . Map.lookup l <$> gets _blockTable
+getBlock l = gets (fromJust . Map.lookup l . _blockTable)
 
 getCurrentLabel :: MonadState CS m => m Label
 getCurrentLabel = withCurrent return
@@ -338,7 +339,7 @@ load retty ptr = (retty, ) <$> assign (Load retty (Pointer retty) ptr)
 
 lookupVar :: MonadState CS m => String -> m (Type, Value)
 lookupVar var = do
-  lu <- Map.lookup var <$> gets _varTable
+  lu <- gets (Map.lookup var . _varTable)
   case lu of
     Just r@(_tyVar, _ptr) -> return r
     _                     -> error $ "Variable " ++ var ++ " not declared"
